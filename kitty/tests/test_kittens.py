@@ -1070,5 +1070,43 @@ AutoBoss.all_windows = []
 fw.autosave(AutoBoss())
 check('autosave: no windows, nothing run', fw.autosave_proc is None)
 
+# focus_watcher.py: autosave is event-triggered, with a slow timer behind it
+runs = []
+fw.autosave = lambda boss: runs.append(1) or True
+fw.last_save_at = 1000.0
+fw.save_dirty = False
+fw.quitting = False
+fw.autosave_tick(None, now=1100.0)
+check('tick: nothing changed, nothing run', not runs)
+fw.on_cwd_change(None, None, {})
+fw.autosave_tick(None, now=1020.0)
+check('tick: changed, but too soon after the last', not runs and fw.save_dirty)
+fw.autosave_tick(None, now=1031.0)
+check('tick: changed and 30s on, runs once and clears the mark', len(runs) == 1 and not fw.save_dirty)
+fw.autosave_tick(None, now=1200.0)
+check('tick: not run again until marked', len(runs) == 1)
+fw.autosave_tick(None, now=1031.0 + fw.AUTOSAVE_FULL_SECONDS)
+check('tick: runs regardless after AUTOSAVE_FULL_SECONDS', len(runs) == 2)
+fw.autosave = lambda boss: False
+fw.on_cmd_startstop(None, None, {})
+fw.autosave_tick(None, now=5000.0)
+check('tick: one still going keeps the mark for next time', fw.save_dirty)
+fw.autosave = lambda boss: runs.append(1) or True
+fw.save_dirty = False
+class Geo:
+    def __init__(self, xnum): self.xnum = xnum
+fw.on_resize(None, None, {'old_geometry': Geo(80)})
+check('on_resize: a resize of an existing window is not a change', not fw.save_dirty)
+fw.on_resize(None, None, {'old_geometry': Geo(0)})
+check('on_resize: a new window is', fw.save_dirty)
+fw.save_dirty = False
+fw.on_close(None, None, {'reason': 'window', 'cause': 'program_exit'})
+check('on_close: a window closing is a change', fw.save_dirty)
+n = len(runs)
+fw.on_close(None, None, {'reason': 'quit', 'cause': 'action'})
+fw.autosave_tick(None, now=99999.0)
+check('on_close: quitting stops autosave', fw.quitting and len(runs) == n)
+fw.quitting = False
+
 print(f'\n{failures} failure(s)' if failures else '\nALL OK')
 sys.exit(1 if failures else 0)

@@ -47,7 +47,13 @@ from glob import glob
 from typing import Any
 
 POLL_SECONDS = 2.0
-AUTOSAVE_SECONDS = 300.0
+# autosave: events mark the session changed; every AUTOSAVE_CHECK_SECONDS a save is
+# started if it is marked and the last was at least AUTOSAVE_MIN_GAP ago, and a
+# save is started regardless every AUTOSAVE_FULL_SECONDS, for the changes that
+# raise no event (layouts, moving windows, a new Claude session id)
+AUTOSAVE_CHECK_SECONDS = 15.0
+AUTOSAVE_MIN_GAP = 30.0
+AUTOSAVE_FULL_SECONDS = 600.0
 STATUS_APP = 'claude-code'
 # most pressing first: the state a window gets when its records hold several
 STATUS_ORDER = ('blocked', 'error', 'done', 'working', 'idle')
@@ -75,6 +81,12 @@ HINT_LENGTH = 100
 # a prompt shorter than this ("yes") doesn't say which session it is
 HINT_MIN_LENGTH = 12
 timer_started = False
+# the session has changed since the last autosave was started
+save_dirty = False
+last_save_at = 0.0
+# kitty is quitting: its windows are closing, so a save now would record a
+# session with the windows missing
+quitting = False
 
 
 def session_file(pid: int) -> str:
@@ -414,25 +426,48 @@ def save_session_path() -> str:
     return mine if os.path.exists(mine) else (shutil.which('save-session') or '')
 
 
-def autosave(boss: Any) -> None:
+def autosave(boss: Any) -> bool:
     """Runs `save-session --auto` as a separate process, and never waits for it:
     it talks to this kitty through its socket (`kitty @ ls`, `save_as_session`),
     which this thread answers, so waiting here would deadlock kitty. A run
     still going when the next is due is left to finish; the script has its own
-    lock for runs started from elsewhere. The finished one is reaped here."""
+    lock for runs started from elsewhere. The finished one is reaped here.
+    False if one is still going (so the caller should try again), else True."""
     global autosave_proc
     if autosave_proc is not None and autosave_proc.poll() is None:
-        return
+        return False
     autosave_proc = None
     script = save_session_path()
     listen = getattr(boss, 'listening_on', '') or os.environ.get('KITTY_LISTEN_ON', '')
     if not script or not listen or not any(True for _ in boss.all_windows):
-        return
+        return True
     env = dict(os.environ, KITTY_LISTEN_ON=listen)
     env.pop('KITTY_WINDOW_ID', None)
     autosave_proc = subprocess.Popen(
         [script, '--auto'], env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return True
+
+
+def mark_dirty() -> None:
+    global save_dirty
+    save_dirty = True
+
+
+def autosave_tick(boss: Any, now: float | None = None) -> None:
+    """Starts an autosave when one is due: the session is marked changed and the
+    last was AUTOSAVE_MIN_GAP ago, or the last was AUTOSAVE_FULL_SECONDS ago.
+    Never while kitty is quitting."""
+    global save_dirty, last_save_at
+    if quitting:
+        return
+    now = time.time() if now is None else now
+    since = now - last_save_at
+    if not ((save_dirty and since >= AUTOSAVE_MIN_GAP) or since >= AUTOSAVE_FULL_SECONDS):
+        return
+    if autosave(boss):
+        save_dirty = False
+        last_save_at = now
 
 
 def retire_older_copies() -> None:
@@ -447,13 +482,13 @@ def retire_older_copies() -> None:
         if older is None or older is globals() or 'published' not in older:
             continue
         older['poll'] = lambda boss: None
-        older['autosave'] = lambda boss: None
+        older['autosave'] = lambda boss: True
         older['refresh'] = refresh
 
 
 def autosave_safely(boss: Any) -> None:
     try:
-        autosave(boss)
+        autosave_tick(boss)
     except Exception:
         pass
 
@@ -465,7 +500,7 @@ def start_timer() -> None:
     retire_older_copies()
     from kitty.fast_data_types import add_timer, get_boss
     add_timer(lambda *a: poll(get_boss()), POLL_SECONDS, True)
-    add_timer(lambda *a: autosave_safely(get_boss()), AUTOSAVE_SECONDS, True)
+    add_timer(lambda *a: autosave_safely(get_boss()), AUTOSAVE_CHECK_SECONDS, True)
     timer_started = True
 
 
@@ -508,5 +543,30 @@ def on_focus_change(boss: Any, window: Any, data: dict[str, Any]) -> None:
     try:
         refresh(boss, window, bool(data.get('focused')))
         start_timer()
+    except Exception:
+        pass
+
+
+def on_close(boss: Any, window: Any, data: dict[str, Any]) -> None:
+    global quitting
+    if data.get('reason') == 'quit':
+        quitting = True
+    else:
+        mark_dirty()
+
+
+def on_cwd_change(boss: Any, window: Any, data: dict[str, Any]) -> None:
+    mark_dirty()
+
+
+def on_cmd_startstop(boss: Any, window: Any, data: dict[str, Any]) -> None:
+    mark_dirty()
+
+
+def on_resize(boss: Any, window: Any, data: dict[str, Any]) -> None:
+    # the first call, for a new window, has an all-zero old geometry
+    try:
+        if not data['old_geometry'].xnum:
+            mark_dirty()
     except Exception:
         pass
