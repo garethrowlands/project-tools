@@ -99,7 +99,8 @@ _bells() {
 }
 
 _bells 130; _assert_eq $REPLY 0 "widget: no bell when the menu is cancelled"
-_bells 1;   _assert_eq $REPLY 1 "widget: still beeps when there is nothing to complete"
+# fzf-completion, when fzf-tab runs through it, reports a cancel as 1.
+_bells 1;   _assert_eq $REPLY 0 "widget: no bell whatever status completion returns"
 
 _shell xterm-256color ''
 _assert_eq "${${(M)_out:#*'"^I" fzf-tab-complete'*}:+left}" left "install: leaves Tab alone outside kitty"

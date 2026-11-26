@@ -51,14 +51,14 @@ fzf-tab-unscroll() {
   _ftu_cursor_row
   before=$REPLY
   zle fzf-tab-complete
-  local ret=$?
-  (( ret == 130 )) && ret=0   # menu cancelled: not a failure, so no bell
   if [[ -n $before ]]; then
     zle -R   # the cursor must be back on the prompt before it is measured
     _ftu_cursor_row
     _ftu_sequence $before "$REPLY" >/dev/tty
   fi
-  return ret
+  # Always succeed, or zsh beeps. A cancelled menu cannot be told apart from
+  # nothing to complete: fzf-completion, if fzf-tab runs through it, gives 1 for both.
+  return 0
 }
 
 # Takes over Tab, in kitty only: tmux draws its own screen.
