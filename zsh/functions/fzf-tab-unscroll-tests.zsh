@@ -85,6 +85,22 @@ _expect '*done*' && zpty -n -w z $'>"\r'
 _expect $'*\n<done>*'
 _assert_eq $? 0 "widget: still completes when the terminal does not answer"
 
+# _bells STATUS: how many times the shell beeps when completion returns STATUS.
+_bells() {
+  _shell xterm-kitty ''
+  zpty -w z "fzf-tab-complete() { return $1 }; print rea''dy"
+  _expect $'*\nready*> *'
+  zpty -n -w z $'\t'
+  _expect $_query && zpty -n -w z $'\e[40;5R'
+  _expect $_query && zpty -n -w z $'\e[40;5R'
+  zpty -n -w z Z
+  _expect '*Z*'
+  REPLY=${#_out//[^$'\a']/}
+}
+
+_bells 130; _assert_eq $REPLY 0 "widget: no bell when the menu is cancelled"
+_bells 1;   _assert_eq $REPLY 1 "widget: still beeps when there is nothing to complete"
+
 _shell xterm-256color ''
 _assert_eq "${${(M)_out:#*'"^I" fzf-tab-complete'*}:+left}" left "install: leaves Tab alone outside kitty"
 

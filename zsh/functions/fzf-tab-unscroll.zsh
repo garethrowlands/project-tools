@@ -52,6 +52,7 @@ fzf-tab-unscroll() {
   before=$REPLY
   zle fzf-tab-complete
   local ret=$?
+  (( ret == 130 )) && ret=0   # menu cancelled: not a failure, so no bell
   if [[ -n $before ]]; then
     zle -R   # the cursor must be back on the prompt before it is measured
     _ftu_cursor_row
