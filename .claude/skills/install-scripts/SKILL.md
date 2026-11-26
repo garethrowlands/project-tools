@@ -108,6 +108,10 @@ echo "source $PWD/zsh/functions/aliases.zsh" >> ~/.zshrc   # ls/rg/fd print hype
 
 Then reload kitty's config (Cmd+Ctrl+,) and start a new shell. Needs kitty's shell integration and `micro`, `mdfried`, `yazi` on `PATH`. See `docs/kitty-links.md`.
 
+## Unscroll after fzf-tab (`zsh/functions/fzf-tab-unscroll.zsh`)
+
+Source it from `~/.zshrc` after fzf-tab is loaded (after `source $ZSH/oh-my-zsh.sh`). It takes over Tab in kitty, outside tmux; check with `bindkey '^I'`, which should print `fzf-tab-unscroll`.
+
 ## Colour theme (`kitty/themes/`, `zsh/functions/theme.zsh`)
 
 The palette is Catppuccin Mocha with the crust background (`#11111B`), dark mode only. The theme lives in `kitty/themes/catppuccin-mocha-crust.conf` (deviations from the official file are commented in it); kitty's own theme files just include it by absolute path, so edit it in the repo. The files that have to live under `~/.config` are kept in `config/` and put in place by one idempotent script (a real file in the way is moved aside to `NAME.pre-symlink`; tests in `config/install-tests.zsh`):

@@ -205,6 +205,20 @@ echo "source $PWD/zsh/functions/aliases.zsh" >> ~/.zshrc
 
 ---
 
+## Unscroll after fzf-tab
+
+In kitty, [fzf-tab](https://github.com/Aloxaf/fzf-tab)'s menu scrolls the screen up when the prompt is near the bottom of the window. `zsh/functions/fzf-tab-unscroll.zsh` takes over Tab and scrolls back down once the menu closes, using kitty's [unscroll](https://sw.kovidgoyal.net/kitty/unscroll/). It does nothing in other terminals or inside tmux.
+
+### Installation
+
+Source it in `~/.zshrc`, after the line that loads fzf-tab (with oh-my-zsh, after `source $ZSH/oh-my-zsh.sh`). It binds Tab without checking that fzf-tab is there, so remove the line if you remove fzf-tab:
+
+```zsh
+source /path/to/project-tools/zsh/functions/fzf-tab-unscroll.zsh
+```
+
+---
+
 ## kitty shaders
 
 `kitty/shaders/gentle.pipeline` combines toned-down versions of kitty's shipped [custom shaders](https://sw.kovidgoyal.net/kitty/custom-shaders/): inactive-window dimming, a focus glow on window and tab switches, a small mouse spotlight, a click ripple and the blaze cursor trail. Each tuned value is commented with the stock value. The trail uses `cursor-trail-blaze-local.slang`, a reworked copy of kitty's blaze shader: a short comet that travels to the cursor (driven by kitty's own trail animation, so `cursor_trail_decay` sets its speed), blended at reduced opacity, and no trail when focus moves to another window. The focus glow uses `focus-highlight-local.slang`, a copy of kitty's focus-highlight that adds a light band at the window's edges, so it shows on dark backgrounds. Needs kitty 0.49+ and `cursor_trail` enabled.

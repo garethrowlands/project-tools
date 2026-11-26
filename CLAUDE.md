@@ -6,6 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```zsh
 zsh functions/btop-dock-tests.zsh
+zsh functions/fzf-tab-unscroll-tests.zsh
 zsh functions/hunk-dock-tests.zsh
 zsh functions/ide-tests.zsh
 zsh functions/notes-tests.zsh
@@ -22,7 +23,7 @@ hs -c 'return dofile("'$PWD'/hammerspoon/pointer-tests.lua")'  # pointer-follows
 (cd ../python/tidy-windows-advise && uv run pytest)
 ```
 
-Each zsh suite exits with code 1 if any test fails. `hunk-dock-tests.zsh`, `btop-dock-tests.zsh` and `tab-bar-tests.zsh` run `bin/hunk-dock`, `bin/btop-dock` and `bin/tab-bar` against a fake `kitten`. `ide-tests.zsh` runs `bin/ide` against fake `code` and `open` (project and file-at-line opening). `notes-tests.zsh` has unit tests (temp vault) and integration tests (against `$HOME/notes`). `project-tests.zsh` tests the project picker helpers. `sw-tests.zsh` tests `sw` and its preview (`bin/sw-preview`, against a fake `kitty`) on a temp repo with worktrees. `tidy-windows-tests.zsh` runs `bin/tidy-windows`' apply step against a fake `advise`, `kitty` and `fzf`. `window-tests.zsh` runs `bin/window-list`, `bin/next-agent` and `bin/save-session` against a fake `kitty` and a temp `$HOME` of Claude session files. `tidy-windows-advise`'s pytest suite tests all of its window/git/idle-time/recommendation logic. `kitty/demo`'s suites test the shader demo's geometry, verbs (kitty and Hammerspoon stubbed), card and play; see `kitty/demo/README.md`.
+Each zsh suite exits with code 1 if any test fails. `fzf-tab-unscroll-tests.zsh` runs the Tab widget in a real zsh on a pty, with the test answering the cursor-position queries. `hunk-dock-tests.zsh`, `btop-dock-tests.zsh` and `tab-bar-tests.zsh` run `bin/hunk-dock`, `bin/btop-dock` and `bin/tab-bar` against a fake `kitten`. `ide-tests.zsh` runs `bin/ide` against fake `code` and `open` (project and file-at-line opening). `notes-tests.zsh` has unit tests (temp vault) and integration tests (against `$HOME/notes`). `project-tests.zsh` tests the project picker helpers. `sw-tests.zsh` tests `sw` and its preview (`bin/sw-preview`, against a fake `kitty`) on a temp repo with worktrees. `tidy-windows-tests.zsh` runs `bin/tidy-windows`' apply step against a fake `advise`, `kitty` and `fzf`. `window-tests.zsh` runs `bin/window-list`, `bin/next-agent` and `bin/save-session` against a fake `kitty` and a temp `$HOME` of Claude session files. `tidy-windows-advise`'s pytest suite tests all of its window/git/idle-time/recommendation logic. `kitty/demo`'s suites test the shader demo's geometry, verbs (kitty and Hammerspoon stubbed), card and play; see `kitty/demo/README.md`.
 
 ## Architecture
 
@@ -31,6 +32,7 @@ Zsh shell tools for navigating projects and notes. Details are split out by area
 - **[docs/project-picker.md](docs/project-picker.md)** — `functions/project.zsh`, `functions/sw.zsh`, `bin/sw-preview`, `bin/switch-project`, `bin/window`(-list), `bin/next-agent`, `bin/tidy-windows` and `python/tidy-windows-advise/advise`, and how Claude Code session names/titles and agent state (blocked/working/done/idle) are looked up for the window switcher.
 - **[docs/notes.md](docs/notes.md)** — `functions/notes-lib.zsh`, `functions/web.zsh`, `bin/web`, `bin/note`: the notes vault (`$HOME/notes`) tooling.
 - **[docs/ide-tools.md](docs/ide-tools.md)** — `bin/ide`, `bin/close-project`, `bin/project-web`, `bin/hunk-dock`, `bin/btop-dock`, `bin/kitty-resync`.
+- **`zsh/functions/fzf-tab-unscroll.zsh`** — sourced from `~/.zshrc` after fzf-tab; in kitty (outside tmux) scrolls the screen back down after the completion menu closes. See `README.md`.
 - **`config/`** — files that live under `~/.config` (btop's Catppuccin theme, mdfried's config) plus `install.zsh`, which links them into place and points kitty and btop at the theme (see the `install-scripts` skill). The kitty theme itself is `kitty/themes/catppuccin-mocha-crust.conf`; `zsh/functions/theme.zsh` gives bat and fzf the same palette.
 - **`skhd/kitty_console`** — the skhd hotkey script that toggles kitty (launch, focus, or focus the next window down the z-order instead of hiding kitty); `config/install.zsh` links it to `~/.config/skhd/kitty_console`.
 - **`hammerspoon/init.lua`** — Hammerspoon config (symlinked to `~/.hammerspoon/init.lua`): Control+Option+arrow window snapping across monitors, Control+Option+Return to maximize, Control+Option+Command+arrow focus keys, Control+Option+Command+`[`/`]` to step through the stack of windows overlapping the focused one (with a list overlay), the demo's `demoStage`. Private settings go in untracked `hammerspoon/local.lua`.
