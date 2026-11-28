@@ -27,10 +27,31 @@ local function readEntries()
     return entries
 end
 
-local function iconFor(entry)
-    local image = entry.icon
-        and hs.image.imageFromURL("data:image/tiff;base64," .. hs.base64.encode(entry.icon))
-    return image or hs.image.imageFromAppBundle(entry.bundleID)
+local function decode(blob)
+    return blob and hs.image.imageFromURL("data:image/tiff;base64," .. hs.base64.encode(blob))
+end
+
+-- Decoded and shrunk once: custom icons run to several megabytes.
+local decoded = {}
+local function image(blob)
+    if not blob then return nil end
+    local found = decoded[blob]
+    if found == nil then
+        local full = decode(blob)
+        found = full and full:setSize({w = 64, h = 64}) or false
+        decoded[blob] = found
+    end
+    return found or nil
+end
+
+-- As OpenIn shows it: the icon chosen there, else the profile picture, else the
+-- app's. The second result is OpenIn's profile-picture badge, if it is on; its
+-- other badges are SF Symbols, which are not shown.
+local function iconsFor(entry)
+    local custom, picture = image(entry.customIcon), image(entry.icon)
+    local main = custom or picture or hs.image.imageFromAppBundle(entry.bundleID)
+    local badge = custom and entry.overlay == "@profileicon" and picture or nil
+    return main, badge
 end
 
 local function overlay(entries)
@@ -58,9 +79,12 @@ local function overlay(entries)
             textLineBreak = "truncateTail",
             frame = {x = pad + 70, y = y + 7, w = width - 2 * pad - 70, h = rowH - 7},
         })
-        local icon = iconFor(entry)
+        local icon, badge = iconsFor(entry)
         if icon then
             c:appendElements({type = "image", image = icon, frame = {x = pad + 32, y = y + 3, w = 28, h = 28}})
+        end
+        if badge then
+            c:appendElements({type = "image", image = badge, frame = {x = pad + 48, y = y + 18, w = 15, h = 15}})
         end
     end
     c:appendElements({

@@ -49,7 +49,9 @@ To reach a profile's window:
   `ZNAME` (label), `ZBUNDLEIDENTIFIER`, `ZBROWSERUSEPROFILES`,
   `ZBROWSERPROFILENAME` (profile directory), `ZBROWSERPROFILEDISPLAYNAME` and
   `ZBROWSERPROFILEICON`. The database is only ever opened read-only.
-- Where OpenIn has a profile icon it is shown, otherwise the app icon.
+- The icon is the custom one chosen in OpenIn (`ZCUSTOMICON`), else the
+  profile picture, else the app icon. OpenIn's profile-picture badge
+  (`ZICONOVERLAY = '@profileicon'`) is drawn too; its other badges are not.
 - An entry using profiles selects, in its browser's `Profiles` menu, the item
   named with the entry's display name (Edge), or ending with it in brackets
   (Chrome: `<account> (<display>)`). Invisible characters in names must not

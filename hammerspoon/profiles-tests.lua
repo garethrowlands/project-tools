@@ -25,6 +25,9 @@ check(e[1].key == "a" and e[1].label == "Acme" and e[1].bundleID == "com.example
       and e[1].useProfiles == true and e[1].dir == "Profile 1", "fields")
 check(e[2].useProfiles == false, "entry without profiles")
 
+local withIcons = p.entries({row("i", "Icons", {icon = "P", customIcon = "C", overlay = "@profileicon"})})[1]
+check(withIcons.icon == "P" and withIcons.customIcon == "C" and withIcons.overlay == "@profileicon", "icon fields")
+
 -- menuItem
 local titles = {"Pat", "Pat (Acme)", "", "Home", "Work Old", "A.b (x-y%)", "Add Profile…"}
 check(p.menuItem(titles, "Acme") == 2, "bracketed name")
@@ -47,12 +50,12 @@ assert(db:exec([[
   create table ZOPENINHANDLER (Z_PK integer, ZSCHEME text);
   create table ZOPENINHANDLERAPP (ZHANDLER integer, ZAPPORDER integer, ZCUSTOMKEY text, ZNAME text,
     ZBUNDLEIDENTIFIER text, ZBROWSERUSEPROFILES integer, ZBROWSERPROFILENAME text,
-    ZBROWSERPROFILEDISPLAYNAME text, ZBROWSERPROFILEICON blob);
+    ZBROWSERPROFILEDISPLAYNAME text, ZBROWSERPROFILEICON blob, ZCUSTOMICON blob, ZICONOVERLAY text);
   insert into ZOPENINHANDLER values (1, 'https'), (2, 'mailto');
   insert into ZOPENINHANDLERAPP values
-    (1, 3, 'b', 'Second', 'x', 1, 'Default', 'Home', null),
-    (1, 0, 'a', 'First', 'y', 0, null, null, null),
-    (2, 1, 'm', 'Mail', 'z', 0, null, null, null);
+    (1, 3, 'b', 'Second', 'x', 1, 'Default', 'Home', 'P', 'C', '@profileicon'),
+    (1, 0, 'a', 'First', 'y', 0, null, null, null, null, null),
+    (2, 1, 'm', 'Mail', 'z', 0, null, null, null, null, null);
 ]]) == hs.sqlite3.OK)
 local got = {}
 for r in db:nrows(p.QUERY) do got[#got + 1] = r end
@@ -60,5 +63,6 @@ db:close()
 check(#got == 2 and got[1].label == "First" and got[2].label == "Second", "https apps in order")
 check(got[2].key == "b" and got[2].bundle == "x" and got[2].useProfiles == 1
       and got[2].dir == "Default" and got[2].display == "Home", "column aliases")
+check(got[2].icon == "P" and got[2].customIcon == "C" and got[2].overlay == "@profileicon", "icon columns")
 
 return "profiles-tests: " .. passed .. " passed"

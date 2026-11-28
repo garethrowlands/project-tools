@@ -6,7 +6,8 @@ local M = {}
 M.QUERY = [[
   select a.ZCUSTOMKEY as key, a.ZNAME as label, a.ZBUNDLEIDENTIFIER as bundle,
          a.ZBROWSERUSEPROFILES as useProfiles, a.ZBROWSERPROFILENAME as dir,
-         a.ZBROWSERPROFILEDISPLAYNAME as display, a.ZBROWSERPROFILEICON as icon
+         a.ZBROWSERPROFILEDISPLAYNAME as display, a.ZBROWSERPROFILEICON as icon,
+         a.ZCUSTOMICON as customIcon, a.ZICONOVERLAY as overlay
   from ZOPENINHANDLERAPP a join ZOPENINHANDLER h on h.Z_PK = a.ZHANDLER
   where h.ZSCHEME = 'https'
   order by a.ZAPPORDER
@@ -24,6 +25,7 @@ function M.entries(rows)
                 key = key, label = r.label or r.bundle, bundleID = r.bundle,
                 useProfiles = r.useProfiles == 1, dir = r.dir or "",
                 display = r.display or "", icon = r.icon,
+                customIcon = r.customIcon, overlay = r.overlay,
             }
         end
     end
