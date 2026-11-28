@@ -9,7 +9,7 @@ opens new windows for Chrome and Edge profiles.
 
 ## Goals
 
-- `ctrl+alt+b` shows an overlay listing profiles, each with one letter.
+- `ctrl+cmd+b` shows an overlay listing profiles, each with one letter.
 - Pressing a letter brings up that profile's existing window.
 
 Non-goals: picking a particular window or tab; choosing where links open
@@ -36,10 +36,10 @@ To reach a profile's window:
 
 ## Design
 
-- Hammerspoon binds `ctrl+alt+b`. The matching `ctrl + alt - b` line is removed
+- Hammerspoon binds `ctrl+cmd+b`. The old `ctrl + alt - b` line, which opened OpenIn's launcher, is removed
   from `~/.skhdrc`.
 - The overlay lists each entry's letter, icon and label. A letter chooses;
-  Escape or `ctrl+alt+b` again cancels.
+  Escape or `ctrl+cmd+b` again cancels.
 - The entries come from OpenIn, read each time the overlay opens, so OpenIn is
   the one place to add, order or re-letter them. They are the apps listed for
   its `https` handler: in `local.sqlite` (group container
