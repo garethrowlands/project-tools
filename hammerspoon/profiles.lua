@@ -59,6 +59,29 @@ function M.menuItem(titles, display)
     return found
 end
 
+-- Whether a key press made while the overlay is up should be eaten. The overlay
+-- never has keyboard focus, so anything not eaten reaches either the overlay's
+-- hotkeys (its letters and escape, unmodified) or the app behind it.
+-- key: a key name as in hs.keycodes.map; letters: set of the overlay's letters.
+function M.swallows(key, flags, letters)
+    if flags.cmd or flags.ctrl or flags.alt or flags.shift then return true end
+    return not (key == "escape" or letters[key])
+end
+
+-- Whether point is on the rectangle frame.
+function M.inside(frame, point)
+    return point.x >= frame.x and point.x < frame.x + frame.w
+        and point.y >= frame.y and point.y < frame.y + frame.h
+end
+
+-- The row (1 to count) of a list that point is on, or nil. The rows are rowH
+-- high and the first starts top below the top of frame.
+function M.rowAt(frame, point, top, rowH, count)
+    if not M.inside(frame, point) then return nil end
+    local row = math.floor((point.y - frame.y - top) / rowH) + 1
+    if row >= 1 and row <= count then return row end
+end
+
 -- Arguments for /usr/bin/open, to start a browser that has nothing to bring up.
 -- Never -n: that opens a new window even when the profile already has one.
 function M.openArgs(entry)

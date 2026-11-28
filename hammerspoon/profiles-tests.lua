@@ -38,6 +38,34 @@ check(select(2, p.menuItem(titles, "")) == "none", "empty display matches nothin
 check(select(2, p.menuItem({"Home", "Pat (Home)"}, "Home")) == "ambiguous", "two matches")
 check(p.menuItem({"Ho\u{200B}me"}, "Home") == 1, "invisible characters ignored")
 
+-- swallows: while the overlay is up, only its letters and escape get through
+-- (to the hotkeys that handle them).
+local letters = {a = true, s = true}
+check(not p.swallows("a", {}, letters), "listed letter passes")
+check(p.swallows("a", {shift = true}, letters), "shifted letter is not a hotkey, so swallowed")
+check(not p.swallows("escape", {}, letters), "escape passes")
+check(p.swallows("z", {}, letters), "unlisted letter swallowed")
+check(p.swallows("return", {}, letters), "return swallowed")
+check(p.swallows("s", {cmd = true}, letters), "cmd+letter swallowed")
+check(p.swallows("a", {ctrl = true}, letters) and p.swallows("a", {alt = true}, letters), "ctrl, alt swallowed")
+check(p.swallows("escape", {cmd = true}, letters), "modified escape swallowed")
+check(not p.swallows("a", {fn = true}, letters), "fn is ignored")
+
+-- inside: a click on the overlay, as against one elsewhere
+local frame = {x = 100, y = 200, w = 360, h = 218}
+check(p.inside(frame, {x = 100, y = 200}) and p.inside(frame, {x = 300, y = 300}), "on the overlay")
+check(not p.inside(frame, {x = 99, y = 300}) and not p.inside(frame, {x = 460, y = 300}), "left, right")
+check(not p.inside(frame, {x = 300, y = 199}) and not p.inside(frame, {x = 300, y = 418}), "above, below")
+check(p.inside({x = -500, y = -100, w = 360, h = 218}, {x = -400, y = -50}), "screen left of the main one")
+
+-- rowAt: which of 3 rows, 34 high starting 44 down the frame, a click is on
+local function rowAt(x, y) return p.rowAt(frame, {x = x, y = y}, 44, 34, 3) end
+check(rowAt(150, 244) == 1 and rowAt(150, 277) == 1, "first row, top and bottom")
+check(rowAt(150, 278) == 2 and rowAt(450, 345) == 3, "later rows, whole width")
+check(rowAt(150, 243) == nil, "title is not a row")
+check(rowAt(150, 346) == nil, "footer is not a row")
+check(rowAt(99, 250) == nil, "beside the overlay is not a row")
+
 -- openArgs
 local function joined(entry) return table.concat(p.openArgs(entry), "|") end
 check(joined(e[1]) == "-b|com.example.browser|--args|--profile-directory=Profile 1", "with profile")

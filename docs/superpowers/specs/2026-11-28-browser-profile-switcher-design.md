@@ -38,8 +38,10 @@ To reach a profile's window:
 
 - Hammerspoon binds `ctrl+cmd+b`. The old `ctrl + alt - b` line, which opened OpenIn's launcher, is removed
   from `~/.skhdrc`.
-- The overlay lists each entry's letter, icon and label. A letter chooses;
-  Escape or `ctrl+cmd+b` again cancels.
+- The overlay lists each entry's letter, icon and label. A letter, or a click on its row, chooses;
+  Escape or `ctrl+cmd+b` again cancels, and so does any other key, which does
+  not reach the app behind (except under macOS secure input). A click outside the overlay closes it and
+  still does what it would have done.
 - The entries come from OpenIn, read each time the overlay opens, so OpenIn is
   the one place to add, order or re-letter them. They are the apps listed for
   its `https` handler: in `local.sqlite` (group container
