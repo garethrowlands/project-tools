@@ -4,6 +4,7 @@
 -- Maximize:    Control + Option + Return.
 -- Focus:       Control + Option + Command + arrow.
 -- Stack:       Control + Option + Command + ] / [ steps down / up the windows stacked on the focused one.
+-- Browsers:    Control + Option + B, then a letter, switches to a browser profile.
 require("hs.ipc")
 -- ~/.hammerspoon/init.lua is a symlink into the repo; resolve it to find the repo.
 local repoDir = hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"):match("^(.*)/hammerspoon/[^/]*$")
@@ -355,3 +356,7 @@ hs.hotkey.bind(focusModifiers, "[", function() stepStack(-1) end)
 -- Move the pointer with keyboard focus changes (Hammerspoon keys, Contexts, Cmd+Tab).
 -- See pointer.lua / pointer-follow.lua.
 pointerFollow = dofile(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"):match("^(.*)/[^/]*$") .. "/pointer-follow.lua").start({debug = false})
+
+-- Switch to a browser profile: ctrl+alt+b, then its letter in OpenIn.
+-- See profiles.lua / profile-switch.lua.
+profileSwitch = dofile(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"):match("^(.*)/[^/]*$") .. "/profile-switch.lua").start({mods = {"ctrl", "alt"}, key = "b"})
