@@ -118,3 +118,15 @@ Starting an IDE from the chooser, for projects that are not open. With
 experience this may prove more useful than the "No IDE projects open" message,
 for instance by offering recent projects there instead. The saved state files
 (approach 3) could supply them without changing how switching works.
+
+Brainstormed on 2026-11-29 and parked, to see whether the empty message bothers
+in real use. The kitty project switcher and `ide` already open a closed project.
+If it is picked up:
+
+- Start an IDE only; no list of closed projects.
+- Preferred behaviour: each IDE with no project open gets a "Start …" row below
+  the projects, whose codes are assigned first so these rows never change them.
+- Start it through an interactive login shell, not as a Dock click would, since
+  IDEs are always launched from one. `man open` says an opened app inherits the
+  environment, so `zsh -lic 'open -b …'` may be enough (untried from
+  Hammerspoon).
