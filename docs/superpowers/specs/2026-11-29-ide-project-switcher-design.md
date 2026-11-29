@@ -31,8 +31,11 @@ versions), and type-to-filter.
   too. A project open in both IDEs has two rows.
 - Typing a code switches to that project. After the first letter, rows that no
   longer match dim; Backspace undoes it. Clicking a row also switches.
-- Esc, a click outside, or a key matching no code closes the list. A mistyped
-  key is swallowed and does not reach the app behind.
+- Esc, a click outside or the shortcut closes the list. A Cmd or Ctrl
+  combination closes it too, and is swallowed.
+- A key matching no code is swallowed and flashes the list, which stays open
+  with what was already typed. (Changed after trying it: when such a key closed
+  the list, the second key of a mistyped code was typed into the app behind.)
 - Row hover highlights, as in the browser switcher.
 - With no projects open: a brief "No IDE projects open".
 - An IDE that isn't running adds nothing and is not launched.

@@ -60,8 +60,19 @@ local a, v = p.press(list, "", "c"); check(a == "typed" and v == "c", "first key
 a, v = p.press(list, "c", "s"); check(a == "choose" and v == list[2], "second key")
 a, v = p.press(list, "c", "delete"); check(a == "typed" and v == "", "backspace")
 a, v = p.press(list, "", "delete"); check(a == "typed" and v == "", "backspace when empty")
-check(p.press(list, "", "z") == "close", "no match")
-check(p.press(list, "c", "z") == "close", "no match on second key")
+-- A mistyped key must not close the list: the next key would reach the app.
+a, v = p.press(list, "", "z"); check(a == "reject" and v == "", "no match stays open")
+a, v = p.press(list, "c", "z"); check(a == "reject" and v == "c", "no match keeps what was typed")
 check(p.press(list, "c", "escape") == "close", "escape")
+
+-- tapAction: what the event tap does with a key press.
+local bound = {a = true, escape = true, delete = true}
+check(p.tapAction("a", {}, bound) == "pass", "bound key goes to its hotkey")
+check(p.tapAction("escape", {}, bound) == "pass" and p.tapAction("delete", {}, bound) == "pass", "escape, delete")
+check(p.tapAction("space", {}, bound) == "reject" and p.tapAction("return", {}, bound) == "reject", "other keys")
+check(p.tapAction("a", {shift = true}, bound) == "reject" and p.tapAction("a", {alt = true}, bound) == "reject",
+      "shift, alt")
+check(p.tapAction("a", {cmd = true}, bound) == "close" and p.tapAction("tab", {ctrl = true}, bound) == "close",
+      "cmd and ctrl shortcuts close")
 
 return "ide-projects-tests: " .. passed .. " passed"

@@ -152,7 +152,7 @@ Behaviour the code must have:
 
 - Read every running process of each bundle ID; each found project also carries its `app`. No marker in a menu, or no menu: alert `<IDE name>: can't read the Window menu`, and still list the other IDE. Nothing found and no such failure: `No IDE projects open`.
 - Rows: code, the app's icon (`hs.image.imageFromAppBundle`), name. After one character, rows whose code does not start with it are drawn dimmed, and the typed character is highlighted in the others.
-- A modal hotkey binds every `a-z0-9`, `escape` and `delete` to `press` (so keys are still caught under secure input). The event tap swallows and closes on any other key, using `profiles.swallows` with that set; autorepeat is swallowed without closing.
+- A modal hotkey binds every `a-z0-9`, `escape` and `delete` to `press` (so keys are still caught under secure input). The event tap swallows any other key, closing for Cmd or Ctrl and otherwise rejecting (`tapAction`; a rejected key leaves the list open, see the spec); autorepeat is swallowed without closing.
 - Mouse: hover highlights, left click on a row chooses, click outside closes and passes through (as in `profile-switch.lua`, including choosing from a timer).
 - Choosing re-reads that process's menu, takes the project with the same `name` and `nth`, presses it and activates the app. Alerts: `<name>: no longer open`, `<name>: couldn't choose it in the menu`.
 - IntelliJ's menu can be stale until it is in front (see the spec's "Checked"). So after activating, re-read the menu once the app is frontmost (from a timer); if the project has gone, alert `<name>: no longer open`. Check by hand that a closed project's row does this; if the menu does not refresh, use `app:activate(true)`.

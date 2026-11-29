@@ -360,3 +360,7 @@ pointerFollow = dofile(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"):match("
 -- Switch to a browser profile: ctrl+cmd+b, then its letter in OpenIn.
 -- See profiles.lua / profile-switch.lua.
 profileSwitch = dofile(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"):match("^(.*)/[^/]*$") .. "/profile-switch.lua").start({mods = {"ctrl", "cmd"}, key = "b"})
+
+-- Switch to a project open in IntelliJ or VS Code: ctrl+cmd+i, then its code.
+-- See ide-projects.lua / ide-switch.lua.
+ideSwitch = dofile(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"):match("^(.*)/[^/]*$") .. "/ide-switch.lua").start({mods = {"ctrl", "cmd"}, key = "i"})

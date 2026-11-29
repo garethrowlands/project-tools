@@ -99,7 +99,9 @@ function M.rows(found)
 end
 
 -- What a key does with typed already entered: ("typed", string),
--- ("choose", row) or ("close").
+-- ("choose", row), ("reject", typed) or ("close"). A key that matches nothing
+-- is rejected rather than closing: codes are two keys, and the second would
+-- reach the app behind.
 function M.press(rows, typed, key)
     if key == "escape" then return "close" end
     if key == "delete" then return "typed", typed:sub(1, -2) end
@@ -110,7 +112,16 @@ function M.press(rows, typed, key)
         if row.code:sub(1, #entered) == entered then prefix = true end
     end
     if prefix then return "typed", entered end
-    return "close"
+    return "reject", typed
+end
+
+-- What to do with a key press while the list is up: "pass" it to the hotkey
+-- bound to it, or eat it and "reject" it or "close" the list.
+-- key: a key name as in hs.keycodes.map; bound: set of the keys with hotkeys.
+function M.tapAction(key, flags, bound)
+    if flags.cmd or flags.ctrl then return "close" end
+    if flags.alt or flags.shift or not bound[key] then return "reject" end
+    return "pass"
 end
 
 return M
