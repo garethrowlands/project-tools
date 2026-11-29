@@ -1,0 +1,109 @@
+# IDE project switcher
+
+## Intent
+
+In kitty, `cmd+i` opens the IDE for the current project and `cmd+b` its web page.
+`ctrl+cmd+b` already switches to a browser profile from anywhere. `ctrl+cmd+i`
+is the IDE counterpart: switch to a project that is already open in VS Code or
+IntelliJ IDEA, with little to remember.
+
+## Goals
+
+- One shortcut, a visible list, a short code per project.
+- Switching goes to the project's existing window.
+
+Not in this version: starting an IDE or opening a closed project (see Later
+versions), and type-to-filter.
+
+## Behaviour
+
+```
+  Switch to project
+    cd  [IntelliJ icon]  catalog-data
+    cs  [IntelliJ icon]  catalog-search
+    pt  [VS Code icon]   project-tools
+                                  esc  cancel
+```
+
+- `ctrl+cmd+i` shows every project open in either IDE, in one list; pressing it
+  again closes it.
+- Rows are in alphabetical order of project name. The focused project is listed
+  too. A project open in both IDEs has two rows.
+- Typing a code switches to that project. After the first letter, rows that no
+  longer match dim; Backspace undoes it. Clicking a row also switches.
+- Esc, a click outside, or a key matching no code closes the list. A mistyped
+  key is swallowed and does not reach the app behind.
+- Row hover highlights, as in the browser switcher.
+- With no projects open: a brief "No IDE projects open".
+- An IDE that isn't running adds nothing and is not launched.
+
+## Codes
+
+- A code is the initials of the name's words: `catalog-search` is `cs`. Words
+  are separated by `-`, `_`, `.` or space.
+- A one-word name uses its first two letters: `notes` is `no`.
+- Every code is exactly two characters, so none is a prefix of another. A name
+  of three or more words uses the first two initials. (Proposed by Claude.)
+- Codes are lower case, from letters and digits only.
+- On a clash, names are taken in alphabetical order and the later one keeps its
+  first character and takes another from further along its name, or failing that
+  any unused one. So a code can change when a clashing project is opened or
+  closed.
+
+## Approaches
+
+1. **Read each IDE's Window menu** (chosen). The IDE's own list and its own way
+   of switching, and the technique the browser switcher uses. It depends on the
+   menu layout and, for VS Code, on the window title format.
+2. **List each IDE's windows with macOS.** Simplest, but can miss windows on
+   other Spaces, including full-screen ones.
+3. **Read the IDEs' saved state files.** Gives full paths and closed projects,
+   but the files are undocumented, may lag, and IntelliJ's moves each version.
+
+Chosen: 1, because the list matches what is open now.
+
+## How
+
+- Walk `AXMenuBar` with `hs.axuielement`, as `profile-switch.lua` does;
+  `app:getMenuItems()` hung on the browsers.
+- Bundle IDs: `com.jetbrains.intellij`, `com.microsoft.VSCode`.
+- Seen in the Window menu on 2026-11-29:
+  - IntelliJ lists project names after `Merge All Project Windows` and a
+    separator.
+  - VS Code lists window titles after `Arrange in Front` and a separator, such
+    as `file — project`. The project is the part after the last ` — `; a title
+    without one is used whole.
+- Choosing re-reads the menu and presses the item for that project (VS Code's
+  titles change with the active file). If it has gone, say so in an alert.
+- Pure logic (names from menu titles, codes, matching typed keys) goes in a
+  module without `hs.*`, with tests run like `profiles-tests.lua`.
+- Update `CLAUDE.md` with the new files, test command and shortcut.
+
+## Check first
+
+Before building the rest, confirm that:
+
+- pressing a menu item reaches a window that is on another Space, full screen or
+  minimised;
+- each IDE's menu still lists the project when only one is open, and what it
+  shows with none.
+
+If the first fails, come back to the choice of approach.
+
+## Constraints
+
+- The browser switcher behaves as before.
+- The repository is public: no real employer, client or project names in
+  committed files (the sketch's names are made up) or commit messages.
+
+## Left to the builder
+
+File names; whether to share the overlay code with `profile-switch.lua`; sizes
+and colours.
+
+## Later versions
+
+Starting an IDE from the chooser, for projects that are not open. With
+experience this may prove more useful than the "No IDE projects open" message,
+for instance by offering recent projects there instead. The saved state files
+(approach 3) could supply them without changing how switching works.
