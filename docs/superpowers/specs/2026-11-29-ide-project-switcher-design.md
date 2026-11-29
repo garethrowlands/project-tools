@@ -79,16 +79,24 @@ Chosen: 1, because the list matches what is open now.
   module without `hs.*`, with tests run like `profiles-tests.lua`.
 - Update `CLAUDE.md` with the new files, test command and shortcut.
 
-## Check first
+## Checked
 
-Before building the rest, confirm that:
+On 2026-11-29:
 
-- pressing a menu item reaches a window that is on another Space, full screen or
-  minimised;
-- each IDE's menu still lists the project when only one is open, and what it
-  shows with none.
+- Pressing a menu item, then activating the app, reached windows that were full
+  screen, on another desktop and minimised.
+- The menu layout was as above with one and several projects.
+- With no projects, VS Code lists nothing after `Arrange in Front`; IntelliJ
+  lists its welcome screen, `IntelliJ IDEA Home`, which is not a project.
+- IntelliJ's menu goes stale: after Close Project, if no other IntelliJ window
+  is focused, the closed project stays listed until IntelliJ is next in front.
+  macOS's window list did not show IntelliJ's windows reliably enough to filter
+  it out.
 
-If the first fails, come back to the choice of approach.
+A stale row is accepted. Choosing it brings IntelliJ forward, which refreshes
+the menu, and the switcher then alerts `<name>: no longer open`. (The
+alternative, activating IntelliJ before every listing, would move between
+desktops on every press.)
 
 ## Constraints
 

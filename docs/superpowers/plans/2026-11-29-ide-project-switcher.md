@@ -84,6 +84,7 @@ local vs = p.menuProjects(VS, {"Arrange in Front", "", "a.lua — one", "", "Oth
 check(#vs == 1 and vs[1].name == "one", "stops at the next blank")
 check(#p.menuProjects(VS, {"Bring All to Front", "Arrange in Front"}) == 0, "none open")
 check(p.menuProjects(VS, {"Minimize", "", "one"}) == nil, "no marker")
+check(#p.menuProjects(IJ, {"Merge All Project Windows", "", "IntelliJ IDEA Home"}) == 0, "welcome screen")
 
 local function codes(...)
     local found = {}
@@ -154,6 +155,7 @@ Behaviour the code must have:
 - A modal hotkey binds every `a-z0-9`, `escape` and `delete` to `press` (so keys are still caught under secure input). The event tap swallows and closes on any other key, using `profiles.swallows` with that set; autorepeat is swallowed without closing.
 - Mouse: hover highlights, left click on a row chooses, click outside closes and passes through (as in `profile-switch.lua`, including choosing from a timer).
 - Choosing re-reads that process's menu, takes the project with the same `name` and `nth`, presses it and activates the app. Alerts: `<name>: no longer open`, `<name>: couldn't choose it in the menu`.
+- IntelliJ's menu can be stale until it is in front (see the spec's "Checked"). So after activating, re-read the menu once the app is frontmost (from a timer); if the project has gone, alert `<name>: no longer open`. Check by hand that a closed project's row does this; if the menu does not refresh, use `app:activate(true)`.
 
 - [ ] **Step 1: Write `ide-switch.lua`, wire it in `init.lua`, reload Hammerspoon**
 
