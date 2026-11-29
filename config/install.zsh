@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
-# Link the files in config/ to where the tools read them, and point kitty and
-# btop at the Catppuccin Mocha theme. Safe to run again: anything that is
+# Link the files in config/ to where the tools read them, and point kitty, btop
+# and micro at the Catppuccin Mocha theme. Safe to run again: anything that is
 # already right is left alone, and a real file in the way is moved aside to
 # NAME.pre-symlink first (the original is never lost).
 #
@@ -53,6 +53,23 @@ if [[ -f $btop_conf ]]; then
   fi
 else
   print "skipped  $btop_conf (btop has not run yet; set color_theme = \"catppuccin_mocha\" in it)"
+fi
+
+link $ROOT/config/micro/colorschemes/catppuccin-mocha-transparent.micro $CONFIG/micro/colorschemes/catppuccin-mocha-transparent.micro
+
+# micro rewrites its own settings.json too, so it is also edited in place.
+micro_conf=$CONFIG/micro/settings.json
+micro_theme=catppuccin-mocha-transparent
+if [[ ! -e $micro_conf ]]; then
+  jq -n --arg t $micro_theme '{colorscheme: $t}' > $micro_conf && print "wrote    $micro_conf"
+elif ! current=$(jq -r .colorscheme $micro_conf 2>/dev/null); then
+  print "skipped  $micro_conf (jq cannot read it; set colorscheme to $micro_theme in it)"
+elif [[ $current == $micro_theme ]]; then
+  print "ok       $micro_conf"
+else
+  cp $micro_conf $micro_conf.pre-theme &&
+    jq --indent 4 --arg t $micro_theme '.colorscheme = $t' $micro_conf.pre-theme > $micro_conf &&
+    print "edited   $micro_conf (original kept as settings.json.pre-theme)"
 fi
 
 print "Reload kitty's config (ctrl+shift+f5) to pick up the theme."
