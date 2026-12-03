@@ -1,6 +1,9 @@
 # Claude Code session lookups for a kitty window whose foreground process is a
-# running `claude`: its conversation title and its agent state. Sourced by
-# zsh/bin/window-list, zsh/bin/next-agent and zsh/bin/sw-preview.
+# running `claude`: its conversation title, and the marker for its agent state.
+# Sourced by zsh/bin/window-list and zsh/bin/sw-preview. The state itself is
+# not looked up here: kitty/focus_watcher.py publishes it as the window's
+# `agent_state` user var, from Claude Code's own OSC 7501 status where the
+# session reports one.
 #
 # Everything here reads ~/.claude*/sessions/<pid>.json — undocumented internal
 # state that could change between Claude Code versions — so a missing or
@@ -99,54 +102,14 @@ _claude_session_title_from_file() {
   [[ -n "$name" ]] && print -r -- "$name"
 }
 
-# Agent state. (kitty/focus_watcher.py and python/tidy-windows-advise/advise
-# apply the same rules in Python — keep the three in step.)
-#
-# The session file carries "status" (busy | shell | idle | waiting) and
-# "statusUpdatedAt" (ms epoch, written only when the status changes — an idle
-# session's stays put for hours). Prints `STATE<TAB>SINCE`, SINCE being that
-# change in epoch seconds, where STATE is:
-#
-#   blocked  waiting on you (a permission prompt or a question)
-#   working  busy
-#   done     idle, and it went idle after you last looked at its window
-#   idle     idle, and you've seen it
-#
-# "shell" counts as idle: it isn't documented, but a session sits in it after
-# its turn has finished (seemingly while a shell command it started is still
-# running in the background), so it is waiting for you just as an idle one is.
-#
-# "Last looked" is the window's `seen_at` user var, stamped by
-# kitty/focus_watcher.py on focus gain and loss (pass it as $2; anything
-# non-numeric means the watcher never saw this window, which is then never
-# `done`). The window you're in right now ($3 = 1) is never `done` either: you
-# are looking at it. Prints nothing for an unrecognised status.
-_claude_session_state() {
-  local pid=$1 seen_at=$2 is_current=$3
-  local session_file row session_status since state
-  session_file=$(_claude_session_file "$pid")
-  [[ -z "$session_file" ]] && return
-  row=$(jq -r '[.status // "-", ((.statusUpdatedAt // 0) / 1000 | floor)] | join(" ")' "$session_file" 2>/dev/null) || return
-  read -r session_status since <<< "$row"
-  [[ "$since" == <-> ]] || return
-  case $session_status in
-    waiting) state=blocked ;;
-    busy)    state=working ;;
-    idle|shell)
-      state=idle
-      [[ "$seen_at" == <-> && "$is_current" != 1 ]] && (( since > seen_at )) && state='done'
-      ;;
-    *) return ;;
-  esac
-  print -r -- "$state"$'\t'"$since"
-}
-
 # The one-character state column the pickers start a window's row with: a
-# coloured marker for a `claude` window's agent state, a blank for an idle one and
-# for every other window so labels stay aligned.
+# coloured marker for a `claude` window's agent_state (as kitty/tab_bar.py draws
+# them), a blank for an idle one, one idle with background work running, and for
+# every other window, so labels stay aligned.
 _claude_session_marker() {
   case $1 in
     blocked) print -rn -- $'\033[1;31m!\033[0m' ;;
+    error)   print -rn -- $'\033[1;31m✗\033[0m' ;;
     working) print -rn -- $'\033[33m…\033[0m' ;;
     'done')  print -rn -- $'\033[1;32m✓\033[0m' ;;
     *)       print -rn -- ' ' ;;

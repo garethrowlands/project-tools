@@ -36,7 +36,7 @@ _sw_preview_windows() {
   ls=$(kitty @ ls 2>/dev/null) && [[ -n "$ls" ]] || return
   local -a worktrees
   worktrees=(${(f)"$(git worktree list --porcelain | awk '/^worktree / { print substr($0, 10) }')"})
-  local id tab cwd proc pid seen_at agent_title agent_hint w best state title row
+  local id tab cwd proc pid agent_state agent_title agent_hint w best state title row
   local -i found=0
   print -r -- "${bold}Windows${reset}"
   # "-" for a missing field: an empty one would be swallowed by read, tab
@@ -47,11 +47,11 @@ _sw_preview_windows() {
      ($w.foreground_processes[0].cwd // $w.cwd // "-"),
      ($w.foreground_processes[-1].cmdline[0] // "-" | ltrimstr("-") | split("/") | last // "-"),
      ($w.foreground_processes[-1].pid // "-" | tostring),
-     ($w.user_vars.seen_at // "-"),
+     ($w.user_vars.agent_state // "-"),
      ($w.user_vars.agent_title // "-"),
      ($w.user_vars.agent_hint // "-")
     ] | join("\t")
-  ' <<< "$ls" 2>/dev/null | while IFS=$'\t' read -r id tab cwd proc pid seen_at agent_title agent_hint; do
+  ' <<< "$ls" 2>/dev/null | while IFS=$'\t' read -r id tab cwd proc pid agent_state agent_title agent_hint; do
     best=""
     for w in $worktrees; do
       [[ "$cwd" == "$w" || "$cwd" == "$w"/* ]] && (( $#w > $#best )) && best=$w
@@ -60,7 +60,8 @@ _sw_preview_windows() {
     found+=1
     state="" title=""
     if [[ "$proc" == claude ]]; then
-      state=${"$(_claude_session_state "$pid" "$seen_at" $(( id == ${KITTY_WINDOW_ID:-0} )))"%%$'\t'*}
+      # published by kitty/focus_watcher.py, as for the window picker
+      [[ "$agent_state" != - ]] && state=$agent_state
       # the window's agent_title user var (see _window_list_name in window-list) first
       if [[ -n "$agent_title" && "$agent_title" != - ]]; then
         title=$agent_title

@@ -30,9 +30,9 @@ its startup query, and which kitty 0.50 keeps on `window.program_status`:
 itself keeps `done` until you focus the window or press a key, so it needs no
 `seen_at`. A window with no such record — an older Claude Code, or one whose
 idle record kitty dropped at a prompt — falls back to Claude Code's
-~/.claude*/sessions/<pid>.json, by the same rules as `_claude_session_state` in zsh/functions/claude-session.zsh, which the
-window picker and next-agent use, and `agent_state` in
-python/tidy-windows-advise/advise — keep the three in step. That file is
+~/.claude*/sessions/<pid>.json, by the same rules as `agent_state` in
+python/tidy-windows-advise/advise — keep the two in step. The window picker,
+its project preview and next-agent read the state this publishes. That file is
 undocumented internal state, so anything missing or malformed means "no
 state", never an error.
 """

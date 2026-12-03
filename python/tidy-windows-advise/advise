@@ -214,9 +214,9 @@ def claude_session_name(pid, config_dirs: list[Path] | None = None) -> str | Non
 
 # ── Claude agent state ───────────────────────────────────────────────────────
 #
-# What the agent in a window is doing, by the same rules as `_claude_session_state` in
-# zsh/functions/claude-session.zsh (the window picker, next-agent) and `agent_state` in
-# kitty/focus_watcher.py (tab markers, notifications) - keep the three in step. From the
+# What the agent in a window is doing, by the same rules as `agent_state` in
+# kitty/focus_watcher.py (tab markers, notifications, and through its user var the
+# window picker and next-agent) - keep the two in step. From the
 # session file's "status" and "statusUpdatedAt" (ms epoch of the last status change):
 #
 #   blocked  "waiting": on you, for a permission or an answer

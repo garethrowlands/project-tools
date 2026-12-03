@@ -110,16 +110,16 @@ _assert_eq "${out%% ·*}" "(detached) $(git -C "$_zt/elsewhere" rev-parse --shor
 # shell in a subdirectory of fix-foo, 4 somewhere else entirely
 mkdir "$_fix/sub"
 jq -n --arg root "$_zt/repo" --arg fix "$_fix" '
-  def w($id; $proc; $cwd): {id: $id, cwd: $cwd, user_vars: {seen_at: "100"},
+  def w($id; $proc; $cwd): {id: $id, cwd: $cwd, user_vars: (if $id == 2 then {agent_state: "blocked"} else {} end),
     foreground_processes: [{pid: (100 + $id), cwd: $cwd, cmdline: [$proc]}]};
   [{tabs: [{title: "proj", windows: [w(1; "/bin/zsh"; $root), w(2; "/usr/local/bin/claude"; $fix)]},
            {title: "other", windows: [w(3; "-zsh"; "\($fix)/sub"), w(4; "/bin/zsh"; "/")]}]}]' > "$_zt/ls.json"
-print -r -- '{"pid":102,"name":"slug-102","status":"waiting","statusUpdatedAt":200000}' > "$_zt/home/.claude/sessions/102.json"
+print -r -- '{"pid":102,"name":"slug-102","status":"idle","statusUpdatedAt":200000}' > "$_zt/home/.claude/sessions/102.json"
 
 out=$(_win=3 _preview "$_fix" fix-foo | sed -n '/^Windows/,/^$/p')
 _assert_eq "$out" "Windows
   ! proj [slug-102]
-    other (zsh) this window" "sw-preview: lists the worktree's windows with agent state, marking the current one"
+    other (zsh) this window" "sw-preview: lists the worktree's windows with agent state (the agent_state var, not the session file), marking the current one"
 
 # a window's agent_title user var (kitty/focus_watcher.py) is its name, ahead of the session file's
 jq '.[0].tabs[0].windows[1].user_vars.agent_title = "fluent modules review"' "$_zt/ls.json" > "$_zt/ls2.json" && mv "$_zt/ls2.json" "$_zt/ls.json"

@@ -50,7 +50,7 @@ local start_bind=(--bind "load:pos(${${${prev_pos#0}:+$prev_pos}:-2})")
 # row's indent for part of the gap after its id and drop it
 selection=$(printf '%s\n' "$window_list" | fzf --ansi --layout=reverse-list --delimiter '\t' --with-nth=2.. --no-sort \
      "${start_bind[@]}" \
-     --header $'ctrl-t: move to project tab  ctrl-w: close window\nclaude: \033[1;31m!\033[0m needs you  \033[1;32m✓\033[0m done, unseen  \033[33m…\033[0m working' \
+     --header $'ctrl-t: move to project tab  ctrl-w: close window\nclaude: \033[1;31m!\033[0m needs you  \033[1;31m✗\033[0m failed  \033[1;32m✓\033[0m done, unseen  \033[33m…\033[0m working' \
      --preview 'kitty @ get-text --match id:{1} --extent=screen --ansi 2>/dev/null | perl -pe "s/(\e\[[0-9;]*m|[ \t])*$//"' \
      --preview-window 'right:50%' \
      --bind 'return:transform([[ {1} != closed:* ]] && echo accept)' \
