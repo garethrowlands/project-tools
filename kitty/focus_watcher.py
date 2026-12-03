@@ -89,6 +89,111 @@ last_save_at = 0.0
 quitting = False
 
 
+def find_claude(path: str | None = None) -> str:
+    """The `claude` to run: on PATH, else where its installer puts it (kitty
+    started from the Dock has launchd's PATH, without ~/.local/bin)."""
+    return shutil.which('claude', path=path) or os.path.expanduser('~/.local/bin/claude')
+
+
+CLAUDE = find_claude()
+# pid -> {'status', 'session_id', 'config_dir'} of every live Claude session, from
+# the last complete `claude agents --json` run across the config dirs
+agents: dict[int, dict[str, str]] = {}
+# the run under way: (config dir, process, its output file) for each config dir
+agents_batch: list[tuple[str, Any, Any]] = []
+# pid -> (status, when the watcher saw it change to that; 0 if never seen changing)
+status_seen: dict[int, tuple[str, float]] = {}
+
+
+def config_dirs() -> list[str]:
+    """~/.claude and every ~/.claude-* directory: `claude agents --json` lists
+    one config dir's sessions, so a `claude` started with CLAUDE_CONFIG_DIR set
+    (a separate work profile) is only listed by a run with that set."""
+    home = os.path.expanduser('~')
+    default = os.path.join(home, '.claude')
+    others = sorted(p for p in glob(os.path.join(glob_escape(home), '.claude-*')) if os.path.isdir(p))
+    return ([default] if os.path.isdir(default) else []) + others
+
+
+def parse_agents(text: str, config_dir: str) -> dict[int, dict[str, str]]:
+    """pid -> status, session id and config dir of each session in one
+    `claude agents --json` listing; background jobs (no pid) are left out, and
+    anything that isn't a listing is nothing."""
+    try:
+        entries = json.loads(text)
+    except ValueError:
+        return {}
+    found: dict[int, dict[str, str]] = {}
+    if not isinstance(entries, list):
+        return found
+    for entry in entries:
+        if isinstance(entry, dict) and isinstance(entry.get('pid'), int) and not isinstance(entry.get('pid'), bool):
+            found[entry['pid']] = {'status': str(entry.get('status') or ''), 'session_id': str(entry.get('sessionId') or ''),
+                                   'config_dir': config_dir}
+    return found
+
+
+def start_agents_batch() -> None:
+    import tempfile
+    for config_dir in config_dirs():
+        out = tempfile.TemporaryFile()
+        try:
+            proc = subprocess.Popen([CLAUDE, 'agents', '--json'], env={**os.environ, 'CLAUDE_CONFIG_DIR': config_dir},
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, start_new_session=True)
+        except Exception:
+            out.close()
+            continue
+        agents_batch.append((config_dir, proc, out))
+
+
+def finish_agents_batch(wait: bool) -> bool:
+    """Takes the run's listings as the new snapshot once every process has
+    exited (waiting for them if `wait`); False if they are still running."""
+    global agents
+    if not wait and any(proc.poll() is None for _, proc, _ in agents_batch):
+        return False
+    found: dict[int, dict[str, str]] = {}
+    for config_dir, proc, out in agents_batch:
+        try:
+            proc.wait()
+            out.seek(0)
+            found.update(parse_agents(out.read().decode('utf-8', 'replace'), config_dir))
+        except Exception:
+            pass
+        finally:
+            out.close()
+    agents_batch.clear()
+    agents = found
+    return True
+
+
+def refresh_agents(wait: bool = False) -> None:
+    """Keeps `agents` up to date without kitty waiting on `claude`: a call starts
+    a run of `claude agents --json` for each config dir, and a later call, once
+    they have all exited, takes their listings as the new snapshot. With `wait`,
+    any run under way is finished and a fresh one is run to the end."""
+    if agents_batch and not finish_agents_batch(wait):
+        return
+    if wait or not agents_batch:
+        start_agents_batch()
+        if wait:
+            finish_agents_batch(True)
+
+
+def status_since(pid: int, status: str, now: float) -> float:
+    """When the watcher saw `pid`'s status change to `status`: 0 the first time
+    it sees the session (so an old one isn't taken for having just finished),
+    else the time of the change it saw last."""
+    seen = status_seen.get(pid)
+    if seen is None:
+        status_seen[pid] = (status, 0.0)
+        return 0.0
+    if seen[0] != status:
+        status_seen[pid] = (status, now)
+        return now
+    return seen[1]
+
+
 def session_file(pid: int) -> str:
     """The session file of a claude process, searching every config dir (a
     process started with CLAUDE_CONFIG_DIR set uses that dir, not ~/.claude).
@@ -294,17 +399,17 @@ def status_records(window: Any) -> list[Any]:
 
 
 def session_status(window: Any) -> str:
-    """The `status` in the session file of a `claude` anywhere among the
+    """The status `claude agents --json` gives a `claude` anywhere among the
     window's foreground processes (not only the frontmost: a background job
-    such as `glab` or a dev server can be listed after it), '' if there is none
-    or it can't be read."""
+    such as `glab` or a dev server can be listed after it), '' if it lists
+    none of them."""
     try:
         for process in window.child.foreground_processes:
             if os.path.basename((process['cmdline'] or [''])[0].lstrip('-')) != 'claude':
                 continue
-            path = session_file(int(process['pid']))
-            if path:
-                return str(read_session(path).get('status', ''))
+            agent = agents.get(int(process['pid']))
+            if agent:
+                return agent['status']
     except Exception:
         pass
     return ''
@@ -320,16 +425,12 @@ def window_state(window: Any, looked_at: bool) -> str:
     if state:
         return state
     pid = claude_pid(window)
-    path = session_file(pid) if pid else ''
-    if not path:
+    agent = agents.get(pid) if pid else None
+    if not agent:
         return ''
-    try:
-        with open(path) as f:
-            session = json.load(f)
-        return agent_state(str(session.get('status', '')), float(session.get('statusUpdatedAt', 0)) / 1000,
-                           str(window.user_vars.get('seen_at', '')), looked_at)
-    except Exception:
-        return ''
+    # whole seconds, like seen_at: a change in the second you looked counts as seen
+    since = status_since(pid, agent['status'], float(int(time.time())))
+    return agent_state(agent['status'], since, str(window.user_vars.get('seen_at', '')), looked_at)
 
 
 def is_looked_at(boss: Any, window: Any) -> bool:
@@ -399,6 +500,7 @@ def refresh_program(boss: Any, window: Any) -> None:
 
 
 def poll(boss: Any) -> None:
+    refresh_agents()
     windows = list(boss.all_windows)
     for window in windows:
         try:

@@ -459,7 +459,8 @@ class AgentBoss:
         self.focused.append((window, switch_os_window_if_needed))
 
 
-def write_session(home, pid, status, since, config='.claude'):
+def write_session_file(home, pid, status, since, config='.claude'):
+    # an internal sessions/<pid>.json, for the title tests until titles move off them
     os.makedirs(os.path.join(home, config, 'sessions'), exist_ok=True)
     with open(os.path.join(home, config, 'sessions', f'{pid}.json'), 'w') as fh:
         json.dump({'pid': pid, 'status': status, 'statusUpdatedAt': since * 1000}, fh)
@@ -468,23 +469,60 @@ def write_session(home, pid, status, since, config='.claude'):
 real_home, agent_home = os.environ.get('HOME'), os.path.realpath(tempfile.mkdtemp(prefix='kitty-agent-test-'))
 os.environ['HOME'] = agent_home
 fw.is_looked_at = lambda boss, window: boss.active_window is window
+# a fake `claude`: `agents --json` prints fake-agents/<config dir name>.json
+fake_agents = os.path.join(agent_home, 'fake-agents')
+os.makedirs(fake_agents)
+for config in ('.claude', '.claude-k'):
+    os.makedirs(os.path.join(agent_home, config))
+fake_claude = os.path.join(agent_home, 'claude')
+with open(fake_claude, 'w') as fh:
+    fh.write(f'#!/bin/sh\n[ -n "$FAKE_CLAUDE_SLEEP" ] && sleep "$FAKE_CLAUDE_SLEEP"\n'
+             f'cat "{fake_agents}/$(basename "$CLAUDE_CONFIG_DIR").json" 2>/dev/null\nexit 0\n')
+os.chmod(fake_claude, 0o755)
+fw.CLAUDE = fake_claude
+listed: dict = {}
+
+
+def write_session(home, pid, status, since=None, config='.claude'):
+    """Lists a live session in `config`'s `claude agents --json`, and takes a
+    fresh snapshot of it. (`since` is no longer read: the watcher stamps status
+    changes itself.)"""
+    for entries in listed.values():
+        entries.pop(pid, None)
+    listed.setdefault(config, {})[pid] = {'pid': pid, 'cwd': '/p', 'kind': 'interactive', 'sessionId': f'sid-{pid}',
+                                          'name': f'slug-{pid}', 'status': status, 'startedAt': 0}
+    write_listings()
+
+
+def write_listings():
+    for config, entries in listed.items():
+        with open(os.path.join(fake_agents, f'{config}.json'), 'w') as fh:
+            json.dump(list(entries.values()), fh)
+    fw.refresh_agents(wait=True)
+
+
+check('parse_agents skips null pids', fw.parse_agents('[{"pid":null,"status":"busy"},{"pid":5,"status":"idle","sessionId":"s"}]', '/c')
+      == {5: {'status': 'idle', 'session_id': 's', 'config_dir': '/c'}}, fw.parse_agents('[{"pid":null},{"pid":5,"status":"idle","sessionId":"s"}]', '/c'))
+check('parse_agents: not JSON is nothing', fw.parse_agents('oops', '/c') == {})
+check('parse_agents: not a list is nothing', fw.parse_agents('{"pid": 5}', '/c') == {})
+check('config_dirs: ~/.claude then each ~/.claude-*', fw.config_dirs() == [os.path.join(agent_home, '.claude'), os.path.join(agent_home, '.claude-k')], fw.config_dirs())
+check('status_since: first sight is 0', fw.status_since(900, 'idle', 5000.0) == 0.0)
+check('status_since: unchanged keeps it', fw.status_since(900, 'idle', 6000.0) == 0.0)
+check('status_since: a change is now', fw.status_since(900, 'busy', 7000.0) == 7000.0)
+check('status_since: and stays', fw.status_since(900, 'busy', 8000.0) == 7000.0)
 
 write_session(agent_home, 501, 'busy', 2000)
 write_session(agent_home, 502, 'waiting', 2000, '.claude-k')
 write_session(agent_home, 503, 'waiting', 2000)
-check('session_file finds a session in another config dir', fw.session_file(502) == os.path.join(agent_home, '.claude-k', 'sessions', '502.json'), fw.session_file(502))
-check('session_file: none for an unknown pid', fw.session_file(599) == '')
-write_session(agent_home, 501, 'idle', 100, '.claude-k')
-os.utime(os.path.join(agent_home, '.claude-k', 'sessions', '501.json'), (1, 1))
-check('session_file: of two for one pid, the newer', fw.session_file(501) == os.path.join(agent_home, '.claude', 'sessions', '501.json'), fw.session_file(501))
+check('refresh_agents: every config dir is listed', set(fw.agents) == {501, 502, 503} and fw.agents[502]['config_dir'] == os.path.join(agent_home, '.claude-k'), fw.agents)
 
 a, b, c, d = AgentWindow(1, 501), AgentWindow(2, 502), AgentWindow(3, 503, proc='zsh'), AgentWindow(4, 599)
 boss = AgentBoss(a, b, c, d)
 boss.active_window = b
 fw.poll(boss)
 check('poll publishes each agent\'s state', (a.user_vars.get('agent_state'), b.user_vars.get('agent_state')) == ('working', 'blocked'), (a.user_vars, b.user_vars))
-check('poll: a session file for a pid that isn\'t claude now is ignored', 'agent_state' not in c.user_vars, c.user_vars)
-check('poll: claude with no session file has no state', 'agent_state' not in d.user_vars, d.user_vars)
+check('poll: a listed pid that isn\'t claude now is ignored', 'agent_state' not in c.user_vars, c.user_vars)
+check('poll: claude that agents does not list has no state', 'agent_state' not in d.user_vars, d.user_vars)
 check('poll redraws the tab bar once per change', boss.dirty == 2, boss.dirty)
 check('poll: no notification for the window you are looking at', boss.notified == [], boss.notified)
 fw.poll(boss)
@@ -513,10 +551,13 @@ check('poll: finishing while you watch is idle, not done', b.user_vars.get('agen
 a.child.foreground_processes[-1]['cmdline'] = ['/bin/zsh']
 fw.poll(boss)
 check('poll: the state goes when claude exits', 'agent_state' not in a.user_vars, a.user_vars)
-with open(os.path.join(agent_home, '.claude-k', 'sessions', '502.json'), 'w') as fh:
+with open(os.path.join(fake_agents, '.claude-k.json'), 'w') as fh:
     fh.write('not json')
+fw.refresh_agents(wait=True)
 fw.poll(boss)
-check('poll: a malformed session file is no state', 'agent_state' not in b.user_vars, b.user_vars)
+check('poll: agents output that is not JSON is no state', 'agent_state' not in b.user_vars, b.user_vars)
+listed.pop('.claude-k')
+os.remove(os.path.join(fake_agents, '.claude-k.json'))
 boss.all_windows = [b]
 fw.poll(boss)
 check('poll forgets closed windows', set(fw.published) == {2}, fw.published)
@@ -566,9 +607,9 @@ boss = AgentBoss(s1, s2, s3, s4)
 boss.active_window = s3
 fw.poll(boss)
 check('status: a window with a claude-code record has that state, claude process or not', s1.user_vars.get('agent_state') == 'working', s1.user_vars)
-check('status: the record wins over the session file', s2.user_vars.get('agent_state') == 'working', s2.user_vars)
+check('status: the record wins over agents\' status', s2.user_vars.get('agent_state') == 'working', s2.user_vars)
 check('status: no records and no claude is no state', 'agent_state' not in s3.user_vars, s3.user_vars)
-check('status: no records falls back to the session file', s4.user_vars.get('agent_state') == 'blocked', s4.user_vars)
+check('status: no records falls back to agents\' status', s4.user_vars.get('agent_state') == 'blocked', s4.user_vars)
 
 boss.notified.clear()
 s1.program_status.records = [rec('blocked')]
@@ -595,7 +636,7 @@ check('status change: done elsewhere notifies', boss.notified[-1][:2] == (11, 'C
 s2.program_status = type('Broken', (), {'as_list': lambda self: 1 / 0})()
 s4.program_status = None
 fw.poll(boss)
-check('status: records that cannot be read fall back to the session file', s2.user_vars.get('agent_state') == 'blocked' and s4.user_vars.get('agent_state') == 'blocked', (s2.user_vars, s4.user_vars))
+check('status: records that cannot be read fall back to agents\' status', s2.user_vars.get('agent_state') == 'blocked' and s4.user_vars.get('agent_state') == 'blocked', (s2.user_vars, s4.user_vars))
 del s4.program_status
 fw.poll(boss)
 check('status: a kitty with no program_status attribute falls back too', s4.user_vars.get('agent_state') == 'blocked', s4.user_vars)
@@ -619,7 +660,7 @@ for label, status, want, other_last in [
     ('claude not the frontmost process', 'shell', 'background', True),
     ('turn running (busy)', 'busy', 'working', False),
     ('waiting on you', 'waiting', 'working', False),
-    ('no session file', '', 'working', False),
+    ('not listed by agents', '', 'working', False),
 ]:
     bw = BgWindow(40, 740, status, other_last)
     check(f'background: working records, session {label} -> {want}', fw.window_state(bw, False) == want, fw.window_state(bw, False))
@@ -628,10 +669,48 @@ bw.program_status.records = [rec('blocked'), rec('working')]
 check('background: blocked still wins', fw.window_state(bw, False) == 'blocked')
 bw.program_status.records = [rec('idle')]
 check('background: idle records stay idle', fw.window_state(bw, False) == 'idle')
-with open(os.path.join(agent_home, '.claude', 'sessions', '741.json'), 'w') as fh:
-    fh.write('{not json')
+listed['.claude'].pop(741)
+write_listings()
 bw.program_status.records = [rec('working')]
-check('background: an unreadable session file leaves it working', fw.window_state(bw, False) == 'working')
+check('background: a session agents no longer lists leaves it working', fw.window_state(bw, False) == 'working')
+
+# restored after a kitty restart: seen_at is old, and the watcher sees the idle
+# session for the first time - it is idle, not done
+write_session(agent_home, 760, 'idle')
+fresh = AgentWindow(60, 760, seen_at='1000')
+fresh.program_status = Status()
+check('first sight of an idle session is idle, not done', fw.window_state(fresh, False) == 'idle', fw.window_state(fresh, False))
+write_session(agent_home, 760, 'busy')
+fw.window_state(fresh, False)
+write_session(agent_home, 760, 'idle')
+check('a session seen finishing since you looked is done', fw.window_state(fresh, False) == 'done', fw.window_state(fresh, False))
+
+# refresh_agents doesn't wait: a slow `claude` leaves the snapshot as it was
+os.environ['FAKE_CLAUDE_SLEEP'] = '0.3'
+write_session(agent_home, 761, 'busy')
+before = dict(fw.agents)
+started = time.time()
+listed['.claude'].pop(761)
+for config, entries in listed.items():
+    with open(os.path.join(fake_agents, f'{config}.json'), 'w') as fh:
+        json.dump(list(entries.values()), fh)
+fw.refresh_agents()
+check('refresh_agents returns at once', time.time() - started < 0.2, time.time() - started)
+fw.refresh_agents()
+check('refresh_agents: the snapshot stays until the listing is in', fw.agents == before)
+time.sleep(0.5)
+fw.refresh_agents()
+check('refresh_agents: a later call takes the finished listing', 761 not in fw.agents, fw.agents.keys())
+del os.environ['FAKE_CLAUDE_SLEEP']
+
+# no claude to run (kitty started from the Dock has launchd's PATH): nothing known, no error
+real_claude = fw.CLAUDE
+fw.CLAUDE = os.path.join(agent_home, 'no-such-claude')
+fw.refresh_agents(wait=True)
+check('refresh_agents: no claude executable, nothing known', fw.agents == {}, fw.agents)
+fw.CLAUDE = real_claude
+write_listings()
+check('CLAUDE: falls back to ~/.local/bin/claude', fw.find_claude(path='/nonexistent') == os.path.expanduser('~/.local/bin/claude'), fw.find_claude(path='/nonexistent'))
 
 # agent_state_at: when the published state last changed, for next-agent's recency order
 boss.active_window = s3
@@ -652,6 +731,7 @@ check('state_at: cleared with the state', 'agent_state_at' not in s1.user_vars, 
 # agent_title: the Claude session's title, for the second line of a vertical tab
 def write_titled_session(pid, session_id, status='busy', name=None, parked=None, job=None, config='.claude'):
     write_session(agent_home, pid, status, 3000, config)
+    write_session_file(agent_home, pid, status, 3000, config)
     path = os.path.join(agent_home, config, 'sessions', f'{pid}.json')
     with open(path) as fh:
         data = json.load(fh)
