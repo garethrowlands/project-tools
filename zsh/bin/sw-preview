@@ -13,8 +13,9 @@
 #   - its newest commit's full message
 #   - its commits that aren't on the default branch, and their diffstat
 
-# Title lookups and state markers for windows running `claude`
+# State markers for windows running `claude`, and tab names
 source "${0:A:h}/../functions/claude-session.zsh"
+source "${0:A:h}/../functions/project.zsh"
 
 worktree=$1 branch=$2
 bold=$'\033[1m' dim=$'\033[2m' reset=$'\033[0m'
@@ -36,7 +37,7 @@ _sw_preview_windows() {
   ls=$(kitty @ ls 2>/dev/null) && [[ -n "$ls" ]] || return
   local -a worktrees
   worktrees=(${(f)"$(git worktree list --porcelain | awk '/^worktree / { print substr($0, 10) }')"})
-  local id tab cwd proc pid agent_state agent_title agent_hint w best state title row
+  local id tab overridden active_cwd cwd proc agent_state agent_title w best state title row
   local -i found=0
   print -r -- "${bold}Windows${reset}"
   # "-" for a missing field: an empty one would be swallowed by read, tab
@@ -44,32 +45,27 @@ _sw_preview_windows() {
   jq -r '
     .[].tabs[] | . as $tab | .windows[] | . as $w |
     [($w.id | tostring), ($tab.title // "-"),
+     (if $tab.title_overridden == false then "false" else "true" end),
+     ([$tab.windows[] | select(.is_active)][0] | (.foreground_processes[0].cwd // .cwd // "-")),
      ($w.foreground_processes[0].cwd // $w.cwd // "-"),
      ($w.foreground_processes[-1].cmdline[0] // "-" | ltrimstr("-") | split("/") | last // "-"),
-     ($w.foreground_processes[-1].pid // "-" | tostring),
      ($w.user_vars.agent_state // "-"),
-     ($w.user_vars.agent_title // "-"),
-     ($w.user_vars.agent_hint // "-")
-    ] | join("\t")
-  ' <<< "$ls" 2>/dev/null | while IFS=$'\t' read -r id tab cwd proc pid agent_state agent_title agent_hint; do
+     ($w.user_vars.agent_title // "-")
+    ] | map(if . == "" or . == null then "-" else . end) | join("\t")
+  ' <<< "$ls" 2>/dev/null | while IFS=$'\t' read -r id tab overridden active_cwd cwd proc agent_state agent_title; do
     best=""
     for w in $worktrees; do
       [[ "$cwd" == "$w" || "$cwd" == "$w"/* ]] && (( $#w > $#best )) && best=$w
     done
     [[ "$best" == "$worktree" ]] || continue
     found+=1
+    [[ $active_cwd == - ]] && active_cwd=
+    tab=$(_project_kitty_tab_label "$tab" "$overridden" "$active_cwd")
     state="" title=""
     if [[ "$proc" == claude ]]; then
       # published by kitty/focus_watcher.py, as for the window picker
       [[ "$agent_state" != - ]] && state=$agent_state
-      # the window's agent_title user var (see _window_list_name in window-list) first
-      if [[ -n "$agent_title" && "$agent_title" != - ]]; then
-        title=$agent_title
-      elif [[ -n "$agent_hint" && "$agent_hint" != - ]]; then
-        title="“$agent_hint"   # what was last asked, quoted: not a name
-      else
-        title=$(_claude_session_title "$pid")
-      fi
+      [[ "$agent_title" != - ]] && title=$agent_title
     fi
     row="  $(_claude_session_marker "$state") $tab"
     if [[ -n "$title" ]]; then

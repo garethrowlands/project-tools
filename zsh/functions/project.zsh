@@ -41,6 +41,22 @@ _project_open_in_tab() {
   kitty @ focus-window --match="id:${window_id}" 2>/dev/null || true
 }
 
+# _project_kitty_tab_label TITLE OVERRIDDEN CWD — the name a kitty tab goes by: its own
+# name (TITLE, OVERRIDDEN "true"), cut to its last component as a path title would
+# be; for a tab with no name of its own, the project its active window is in (CWD;
+# kitty would show that window's title, for a claude window the conversation's),
+# else TITLE's last component.
+_project_kitty_tab_label() {
+  local title=$1 overridden=$2 cwd=$3
+  if [[ $overridden != true && -n $cwd ]]; then
+    _project_tab_name "$cwd"
+  elif [[ $title == */* ]]; then
+    print -r -- "${title:t}"
+  else
+    print -r -- "$title"
+  fi
+}
+
 _project_cache_file() {
   if [[ -n "${PROJECT_CACHE:-}" ]]; then
     local p="$PROJECT_CACHE"

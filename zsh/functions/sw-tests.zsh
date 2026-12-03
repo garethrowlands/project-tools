@@ -55,9 +55,9 @@ _assert_eq "$(_sw_worktree_path /a/context feat/x/y)" "/a/context-x-y" \
 _assert_eq "$(_sw_worktree_path /a/context old-branch)" "/a/context-old-branch" \
   "_sw_worktree_path: branch without prefix used as is"
 
-# ── sw-preview (fake kitty on PATH, temp $HOME of Claude session files) ───────
+# ── sw-preview (fake kitty on PATH) ──────────────────────────────────────────
 
-mkdir -p "$_zt/bin" "$_zt/home/.claude/sessions"
+mkdir -p "$_zt/bin" "$_zt/home"
 print -r -- '#!/bin/zsh
 [[ -s '$_zt'/ls.json ]] && cat '$_zt'/ls.json' > "$_zt/bin/kitty"
 chmod +x "$_zt/bin/kitty"
@@ -114,26 +114,34 @@ jq -n --arg root "$_zt/repo" --arg fix "$_fix" '
     foreground_processes: [{pid: (100 + $id), cwd: $cwd, cmdline: [$proc]}]};
   [{tabs: [{title: "proj", windows: [w(1; "/bin/zsh"; $root), w(2; "/usr/local/bin/claude"; $fix)]},
            {title: "other", windows: [w(3; "-zsh"; "\($fix)/sub"), w(4; "/bin/zsh"; "/")]}]}]' > "$_zt/ls.json"
-print -r -- '{"pid":102,"name":"slug-102","status":"idle","statusUpdatedAt":200000}' > "$_zt/home/.claude/sessions/102.json"
 
 out=$(_win=3 _preview "$_fix" fix-foo | sed -n '/^Windows/,/^$/p')
 _assert_eq "$out" "Windows
-  ! proj [slug-102]
-    other (zsh) this window" "sw-preview: lists the worktree's windows with agent state (the agent_state var, not the session file), marking the current one"
+  ! proj (claude)
+    other (zsh) this window" "sw-preview: lists the worktree's windows with agent state (the agent_state var), marking the current one"
 
-# a window's agent_title user var (kitty/focus_watcher.py) is its name, ahead of the session file's
+# a window's agent_title user var (kitty/focus_watcher.py) is its name
 jq '.[0].tabs[0].windows[1].user_vars.agent_title = "fluent modules review"' "$_zt/ls.json" > "$_zt/ls2.json" && mv "$_zt/ls2.json" "$_zt/ls.json"
 out=$(_win=3 _preview "$_fix" fix-foo | sed -n '/^Windows/,/^$/p')
 _assert_eq "$out" "Windows
   ! proj [fluent modules review]
     other (zsh) this window" "sw-preview: a window's agent_title var is its name"
 
-# with no title, its agent_hint var (what was last asked) stands in, quoted; a title still beats it
+# an agent_hint var left by an older watcher is not shown
 jq '.[0].tabs[0].windows[1].user_vars |= (del(.agent_title) | .agent_hint = "which service owns it?")' "$_zt/ls.json" > "$_zt/ls2.json" && mv "$_zt/ls2.json" "$_zt/ls.json"
 out=$(_win=3 _preview "$_fix" fix-foo | sed -n '/^Windows/,/^$/p')
 _assert_eq "$out" "Windows
-  ! proj [“which service owns it?]
-    other (zsh) this window" "sw-preview: a window's agent_hint var is quoted when it has no title"
+  ! proj (claude)
+    other (zsh) this window" "sw-preview: a left-over agent_hint var is not shown"
+
+# a tab with no name of its own is named for its active window's project, not
+# the title kitty shows for it
+jq '.[0].tabs[1] |= (.title = "Fix tabs" | .title_overridden = false | .windows[0].is_active = true)' "$_zt/ls.json" > "$_zt/ls2.json" && mv "$_zt/ls2.json" "$_zt/ls.json"
+out=$(_win=3 _preview "$_fix" fix-foo | sed -n '/^Windows/,/^$/p')
+_assert_eq "$out" "Windows
+  ! proj (claude)
+    repo (zsh) this window" "sw-preview: an untitled tab is named for its project"
+jq '.[0].tabs[1] |= (.title = "other" | del(.title_overridden))' "$_zt/ls.json" > "$_zt/ls2.json" && mv "$_zt/ls2.json" "$_zt/ls.json"
 
 out=$(_preview "$_zt/repo" main | sed -n '/^Windows/,/^$/p')
 _assert_eq "$out" "Windows

@@ -187,6 +187,15 @@ _assert_eq "${_ot_calls[-1]}" "@ focus-window --match=id:9" "open_in_tab: ... on
 unfunction kitty
 rm -rf "$_ot"
 
+# ── _project_kitty_tab_label ──────────────────────────────────────────────────
+
+_kl=$(mktemp -d "${TMPDIR:-/tmp}/tablabel-XXXXXX"); _kl=${_kl:A}
+mkdir -p "$_kl/shop/src" && git -C "$_kl/shop" init -q
+_assert_eq "$(_project_kitty_tab_label 'a/b' true "$_kl/shop/src")" "b" "kitty_tab_label: a named tab is its title's last component"
+_assert_eq "$(_project_kitty_tab_label 'Fix tabs' false "$_kl/shop/src")" "shop" "kitty_tab_label: an untitled tab is its active window's project"
+_assert_eq "$(_project_kitty_tab_label 'a/b' false '')" "b" "kitty_tab_label: untitled, no cwd: the title's last component"
+rm -rf "$_kl"
+
 # ── summary ───────────────────────────────────────────────────────────────────
 
 if (( _failures == 0 )); then

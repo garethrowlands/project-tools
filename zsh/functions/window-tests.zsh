@@ -2,8 +2,8 @@
 # Tests for the Claude agent-state side of the window switcher, and for
 # saving the windows as a session: the real zsh/bin/window-list,
 # zsh/bin/next-agent and zsh/bin/save-session, run against a fake kitty (canned
-# `@ ls`, records every call) on PATH, and a temp $HOME holding Claude session
-# files. Needs neither kitty nor Claude Code.
+# `@ ls`, records every call) and a fake claude (canned `agents --json` per
+# config dir) on PATH, with a temp $HOME. Needs neither kitty nor Claude Code.
 #
 #   zsh zsh/functions/window-tests.zsh
 #
@@ -18,7 +18,7 @@ ok()  { print -r "PASS $1" }
 bad() { print -r "FAIL $1"; fail=1 }
 is()  { [[ $2 == "$3" ]] && ok $1 || bad "$1: got ${(q+)2}, want ${(q+)3}" }
 
-mkdir -p $T/bin $T/home/.claude/sessions $T/home/.claude-k/sessions $T/home/.claude-k/projects/-p-i
+mkdir -p $T/bin $T/home/.claude $T/home/.claude-k
 print -r -- '#!/bin/zsh
 print -r -- "$*" >> '$T'/kitty.calls
 if [[ "$*" == "@ ls --match state:overlay_parent" ]]; then
@@ -49,13 +49,6 @@ agent() {
   jq --argjson pid $1 --arg sid $2 --arg s $3 '. + [{pid: $pid, cwd: "/p", kind: "interactive", sessionId: $sid, name: "slug-\($pid)", status: $s, startedAt: 0}]' $f >| $f.tmp && mv $f.tmp $f
 }
 
-# session PID STATUS SINCE_SECONDS [CONFIG_DIR] [EXTRA_JSON]
-session() {
-  jq -n --argjson pid $1 --arg s $2 --argjson since $3 --argjson extra ${5:-'{}'} \
-    '{pid: $pid, sessionId: "sid-\($pid)", name: "slug-\($pid)", status: $s, statusUpdatedAt: ($since * 1000)} + $extra' \
-    >| $T/home/${4:-.claude}/sessions/$1.json
-}
-
 # windows ACTIVE_ID SPEC... — writes `kitty @ ls` for one focused OS window with
 # one tab "proj"; each SPEC is ID:PROC:CWD_BASENAME:AGENT_STATE[:AGENT_TITLE[:AGENT_HINT]] (pid is
 # 100 + ID, an empty AGENT_STATE means no user var, and AGENT_TITLE and AGENT_HINT, if
@@ -70,7 +63,7 @@ windows() {
      foreground_processes: [{pid: (100 + $id), cwd: "/p/\(.[2])", cmdline: ["/usr/local/bin/\(.[1])"]}]}
   ' | jq -s '. + [{id: 99, title: "next-agent", is_self: true, is_focused: true, is_active: true, user_vars: {},
                    foreground_processes: [{pid: 199, cwd: "/p", cmdline: ["zsh"]}]}] |
-             [{is_focused: true, tabs: [{id: 1, title: "proj", is_focused: true, is_active: true, windows: .}]}]' >| $T/ls.json
+             [{is_focused: true, tabs: [{id: 1, title: "proj", title_overridden: true, is_focused: true, is_active: true, windows: .}]}]' >| $T/ls.json
   jq --argjson active $active '.[0].tabs[0].windows |= map(select(.id == $active))' $T/ls.json >| $T/parent.json
 }
 
@@ -94,78 +87,55 @@ next_agent() {
   grep '^@ focus-window' $T/kitty.calls
 }
 
-session 101 waiting 500
-session 102 busy 2000
-session 103 idle 2000
-session 104 idle 2000
-session 105 waiting 2000
-session 106 waiting 2000
-session 107 idle 2000
-session 109 waiting 400 .claude-k
-print -r -- '{"type":"ai-title","aiTitle":"Old title"}
-{"type":"user"}
-{"type":"ai-title","aiTitle":"Real title"}' >| $T/home/.claude-k/projects/-p-i/sid-109.jsonl
-session 110 idle 2000 .claude '{"parkedJobId": "job-1"}'
-session 999 busy 2000 .claude '{"jobId": "job-1", "kind": "bg", "name": "the parked job"}'
-jq 'del(.name)' $T/home/.claude/sessions/110.json >| $T/tmp.json && mv $T/tmp.json $T/home/.claude/sessions/110.json
-
 ALL=(1:claude:a:blocked 2:claude:b:working 3:claude:c:done 4:claude:d:idle 5:claude:e: 6:zsh:f:done
      7:claude:g:error 8:claude:h: 9:claude:i:blocked 10:claude:j:background)
 
 # --- window-list: one marker per state, from the agent_state user var
-# (kitty/focus_watcher.py), never from the session file ---
+# (kitty/focus_watcher.py); a claude window with no agent_title is "claude" ---
 
 : >| $T/closed
 windows 7 $ALL
 LIST=$(list 7)
-is 'blocked'                                      "$(row 1)" '  ! slug-101 a'
-is 'working'                                      "$(row 2)" '  … slug-102 b'
-is 'done'                                         "$(row 3)" '  ✓ slug-103 c'
-is 'idle has a blank marker'                      "$(row 4)" '    slug-104 d'
-is 'no var: no marker, whatever the session file' "$(row 5)" '    slug-105 e'
+is 'blocked'                                      "$(row 1)" '  ! claude a'
+is 'working'                                      "$(row 2)" '  … claude b'
+is 'done'                                         "$(row 3)" '  ✓ claude c'
+is 'idle has a blank marker'                      "$(row 4)" '    claude d'
+is 'no var: no marker'                            "$(row 5)" '    claude e'
 is 'a stale var on a window not running claude'   "$(row 6)" '    zsh f'
-is 'error'                                        "$(row 7)" '  ✗ slug-107 g'
-is 'claude with no session file has no title'     "$(row 8)" '    claude h'
-is 'other config dir: last ai-title'              "$(row 9)" '  ! Real title i'
-is 'background is blank, parked session takes the job'"'"'s title' "$(row 10)" '    the parked job j'
+is 'error'                                        "$(row 7)" '  ✗ claude g'
+is 'claude with no agent_title is just claude'    "$(row 8)" '    claude h'
+is 'blocked, no title'                            "$(row 9)" '  ! claude i'
+is 'background is blank'                          "$(row 10)" '    claude j'
 is 'a tab header, then its windows in kitty order'  "$(ids)" 'tab:1 1 2 3 4 5 6 7 8 9 10 '
-is 'the tab is a header row'                     "$(row tab:1)" "proj ${(l:16::─:):-}"
+is 'the tab is a header row'                     "$(row tab:1)" "proj ${(l:8::─:):-}"
 
 # --- window-list: the agent_title user var (kitty/focus_watcher.py) comes first ---
 
-session 111 waiting 400
-session 112 busy 2000
 windows 7 11:claude:k:blocked:'fluent modules review' 12:claude:l:working 13:zsh:m::'stale title' 9:claude:i:blocked:'Named by me'
 LIST=$(list 7)
 is 'agent_title is the name, with the state marker'      "$(row 11)" '  ! fluent modules review k'
-is 'no agent_title falls back to the session file'      "$(row 12)" '  … slug-112 l'
-is 'agent_title beats the ai-title in the session file' "$(row 9)"  '  ! Named by me i'
+is 'no agent_title is just claude'                  "$(row 12)" '  … claude l'
+is 'agent_title names a blocked window too'          "$(row 9)"  '  ! Named by me i'
 is 'agent_title on a window not running claude is stale' "$(row 13)" '    zsh m'
 
-# --- window-list: the agent_hint user var, what was last asked, quoted, once there is no title ---
+# --- window-list: agent_hint (from an older watcher) is not shown ---
 
-session 114 busy 2000
-session 115 busy 2000
-windows 7 14:claude:n:working::'which service owns it?' 15:claude:o:working:'Real title':'ignored hint' 16:claude:p:
+windows 7 14:claude:n:working::'which service owns it?'
 LIST=$(list 7)
-is 'agent_hint is quoted, with the state marker'  "$(row 14)" '  … “which service owns it? n'
-is 'agent_title beats agent_hint'                 "$(row 15)" '  … Real title o'
-windows 7 14:claude:n:working::'a very long first prompt that goes on and on and on and on' 
-LIST=$(list 7)
-is 'a long agent_hint is cut to the name column'  "$(row 14)" '  … “a very long first prompt that goes on and on a… n'
+is 'a left-over agent_hint is not shown'          "$(row 14)" '  … claude n'
 # the tests below use the windows and the list as they were
 windows 7 $ALL
 LIST=$(list 7)
 
-is 'projects line up after the longest name'     "$(print -r -- "$LIST" | awk -F'\t' '$1 == 6 {print $2}')" '    zsh             f'
+is 'projects line up after the longest name'     "$(print -r -- "$LIST" | awk -F'\t' '$1 == 6 {print $2}')" '    zsh     f'
 
 # --- window-list: a window that has rung the bell ---
 
 jq '(.[0].tabs[0].windows[] | select(.id == 2 or .id == 6)) |= . + {needs_attention: true}' $T/ls.json >| $T/tmp.json && mv $T/tmp.json $T/ls.json
 LIST=$(list 7)
 is 'a window with an unseen bell ends in one'    "$(row 6)" '    zsh f 🔔'
-is 'the bell follows an agent row too'           "$(row 2)" '  … slug-102 b 🔔'
-is 'no bell on a window that has not rung'       "$(row 1)" '  ! slug-101 a'
+is 'the bell follows an agent row too'           "$(row 2)" '  … claude b 🔔'
+is 'no bell on a window that has not rung'       "$(row 1)" '  ! claude a'
 windows 7 $ALL
 
 # --- window-list: one header per tab, before its windows (the list runs top to bottom,
@@ -185,9 +155,9 @@ windows 1 1:claude:proj: 6:zsh:f: 2:claude:b:working 3:zsh:other:
 two_tabs '~/src/some/other' 2 3
 LIST=$(list 1)
 is 'each tab precedes its own windows'          "$(ids)" 'tab:1 1 6 tab:2 2 3 '
-is 'a path for a tab title is cut to its tail'   "$(row tab:2)" "other ${(l:13::─:):-}"
-is 'every rule ends where the widest row does'   "$(row tab:1)" "proj ${(l:14::─:):-}"
-is 'a window names its project'                  "$(row 2)" '  … slug-102 b'
+is 'a path for a tab title is cut to its tail'   "$(row tab:2)" "other ${(l:11::─:):-}"
+is 'every rule ends where the widest row does'   "$(row tab:1)" "proj ${(l:12::─:):-}"
+is 'a window names its project'                  "$(row 2)" '  … claude b'
 is 'even when it is only the tab'"'"'s name'     "$(row 3)" '    zsh other'
 
 # closing: the row stays put, dimmed, under its header; a header closes nothing
@@ -201,22 +171,26 @@ is 'closing a window asks kitty to'              "$(grep -c close-window $T/kitt
 jq 'del(.[0].tabs[1])' $T/ls.json >| $T/tmp.json && mv $T/tmp.json $T/ls.json
 LIST=$(relist)
 is 'a closed tab keeps its header and rows'      "$(ids)" 'tab:1 1 6 tab:2 closed:2 closed:3 '
-is 'a closed row keeps its label'                "$(row closed:2)" '  [closed] slug-102 b'
+is 'a closed row keeps its label'                "$(row closed:2)" '  [closed] claude b'
 : >| $T/closed
 
-# pid 101 again, left behind in the other config dir by a dead process
-session 101 busy 100 .claude-k '{"name": "stale"}'
-touch -t 202001010000 $T/home/.claude-k/sessions/101.json
-windows 7 1:claude:a:blocked
+# a tab with no name of its own: kitty shows its active window's title (for a
+# claude window, the conversation), so its header is the project instead - of
+# its active window, which while the picker is open is the overlay, opened
+# with the cwd of the window under it
+mkdir -p $T/repos/shop-api/src && git -C $T/repos/shop-api init -q
+windows 7 1:claude:a:blocked:'Fix tabs'
+jq --arg cwd $T/repos/shop-api/src '.[0].tabs[0] |= (.title = "Fix tabs" | .title_overridden = false
+    | .windows |= map(if .id == 99 then .foreground_processes[0].cwd = $cwd else . end))' $T/ls.json >| $T/tmp.json && mv $T/tmp.json $T/ls.json
 LIST=$(list 7)
-is 'two config dirs, one pid: the newer file'    "$(row 1)" '  ! slug-101 a'
-rm $T/home/.claude-k/sessions/101.json
+is 'an untitled tab is headed by its project'    "$(row tab:1 | sed 's/ ─*$//')" 'shop-api'
+HOME=$T/home PATH=$T/bin:$PATH zsh -f $ROOT/zsh/bin/window-list $T/closed $T/order close 1
+is 'a closed window keeps its tab'"'"'s project' "$(cut -f4 $T/closed)" 'shop-api'
+: >| $T/closed
 
-print -r -- 'not json' >| $T/home/.claude/sessions/112.json
 windows 1 11:claude:k:unknown 12:claude:l:working
 LIST=$(list 1)
-is 'a state the picker does not know is blank'   "$(row 11)" '    slug-111 k'
-is 'a malformed session file has no title'       "$(row 12)" '  … claude l'
+is 'a state the picker does not know is blank'   "$(row 11)" '    claude k'
 
 # --- next-agent: reads the agent_state / agent_state_at user vars that
 # kitty/focus_watcher.py publishes. Blocked first, then error, then done, most
@@ -291,8 +265,6 @@ is 'no overlay: current is the active window'    "$(next_agent)" '@ focus-window
 # claude under another config dir.
 save_session() { HOME=$T/home PATH=$T/bin:$PATH KITTY_WINDOW_ID=${2:-5} zsh -f $ROOT/zsh/bin/save-session $1 }
 windows 2 2:claude:b: 3:zsh:c: 6:claude:f:
-# sessions are found with `claude agents --json`, not session files
-rm -f $T/home/.claude*/sessions/*.json
 agent 102 sid-102 busy
 agent 104 sid-104 idle
 agent 106 sid-106 idle .claude-k

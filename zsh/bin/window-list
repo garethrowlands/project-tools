@@ -10,6 +10,7 @@ order_file=$2
 
 # Title lookups and state markers for windows running `claude`
 source "${0:A:h}/../functions/claude-session.zsh"
+source "${0:A:h}/../functions/project.zsh"
 
 # A window's row leads with what it is running — a `claude` window's
 # conversation title, any other window's foreground process — since that is
@@ -23,36 +24,23 @@ source "${0:A:h}/../functions/claude-session.zsh"
 # Names can't line up past this many columns; a longer one pushes its project out
 name_width_max=48
 
-# _window_list_name PROC PID [AGENT_STATE AGENT_TITLE AGENT_HINT] — sets reply to a
-# window's state marker, its name, and the SGR code the name is shown in (the faded grey the tab bar's lines are in). The live
-# list passes the window's agent_state user var, which kitty/focus_watcher.py
-# publishes (from Claude Code's own OSC 7501 status where it reports one), to get
-# the marker; the "close" case leaves it out, and its marker blank. AGENT_TITLE is the window's agent_title user var, the Claude
-# session's name as kitty/focus_watcher.py publishes it (a name you gave the
-# session, else its generated title, never the startup slug); "-" or empty for
-# none. AGENT_HINT is its agent_hint var, what was last asked in a session that has no
-# title yet, shown in quotation marks (“…) so as not to look like a name. With neither
-# var, the title is looked up in the session files (and its slug).
+# _window_list_name PROC [AGENT_STATE AGENT_TITLE] — sets reply to a window's state
+# marker, its name, and the SGR code the name is shown in (the faded grey the tab
+# bar's lines are in). The live list passes the window's agent_state user var,
+# which kitty/focus_watcher.py publishes (from Claude Code's own OSC 7501 status
+# where it reports one), to get the marker; the "close" case leaves it out, and its
+# marker blank. AGENT_TITLE is the window's agent_title user var: the title Claude
+# Code gives the window (a name you gave the session, else its generated title), as
+# kitty/focus_watcher.py publishes it; "-" or empty for none, when the name is the
+# process's, `claude`.
 _window_list_name() {
-  local proc=$1 pid=$2 agent_state=$3 agent_title=$4 agent_hint=$5
+  local proc=$1 agent_state=$2 agent_title=$3
   local state="" title=""
   if [[ "$proc" == "claude" ]]; then
-    [[ "$agent_state" != "-" ]] && state=$agent_state
-    if [[ -n "$agent_title" && "$agent_title" != "-" ]]; then
-      title=$agent_title
-    elif [[ -n "$agent_hint" && "$agent_hint" != "-" ]]; then
-      # cut to fit the name column, quote included: a long prompt would push the project out
-      (( ${#agent_hint} + 1 > name_width_max )) && agent_hint="${agent_hint[1,name_width_max-2]}…"
-      title="“$agent_hint"
-    else
-      title=$(_claude_session_title "$pid")
-    fi
+    [[ -n "$agent_state" && "$agent_state" != "-" ]] && state=$agent_state
+    [[ -n "$agent_title" && "$agent_title" != "-" ]] && title=$agent_title
   fi
-  if [[ -n "$title" ]]; then
-    reply=("$(_claude_session_marker "$state")" "$title" '2')
-  else
-    reply=("$(_claude_session_marker "$state")" "$proc" '2')
-  fi
+  reply=("$(_claude_session_marker "$state")" "${title:-$proc}" '2')
 }
 
 # _window_list_label MARKER NAME SGR CWD [WIDTH] [BELL] — one fzf row label,
@@ -69,29 +57,39 @@ _window_list_label() {
   print -r -- "$label"
 }
 
-# A tab titled with a path (kitty's default is the active window's title,
-# often its cwd) is known by the last component
+# _window_list_tab_name TAB_ID TITLE OVERRIDDEN ACTIVE_CWD — a tab's name (see
+# _project_kitty_tab_label), looked up once per tab
+typeset -gA _window_list_tab_names
 _window_list_tab_name() {
-  [[ $1 == */* ]] && print -r -- "${1:t}" || print -r -- "$1"
+  if (( ! ${+_window_list_tab_names[$1]} )); then
+    _window_list_tab_names[$1]=$(_project_kitty_tab_label "$2" "$3" "$4")
+  fi
+  print -r -- "$_window_list_tab_names[$1]"
 }
+
+# the tab's own title (whether it has one of its own), and the cwd of its active window
+_window_list_tab_jq='($tab.title), (if $tab.title_overridden == false then "false" else "true" end),
+     ([$tab.windows[] | select(.is_active)][0] | (.foreground_processes[0].cwd // .cwd // ""))'
 
 if [[ $3 == close ]]; then
   window_id="${4#closed:}"
   # a tab's header row is not a window
   [[ $window_id == <-> ]] || exit 0
   awk -F'\t' -v id="$window_id" '$1==id{exit 1}' "$closed_entries" || exit 0
-  local row tab_id tab cwd proc pid label
+  local row tab_id tab overridden active_cwd cwd proc label
   row=$(kitty @ ls 2>/dev/null | jq -r --argjson wid "$window_id" '
     .[].tabs[] | . as $tab | .windows[] | select(.id == $wid) | . as $w |
-    [($tab.id | tostring), ($tab.title), ($w.foreground_processes[0].cwd // $w.title // ""),
-     ($w.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last),
-     ($w.foreground_processes[-1].pid // "" | tostring)
-    ] | join("\t")
+    [($tab.id | tostring), '"$_window_list_tab_jq"', ($w.foreground_processes[0].cwd // $w.title // ""),
+     ($w.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last)
+    ] | map(if . == "" then "-" else . end) | join("\t")
   ')
   if [[ -n "$row" ]]; then
-    IFS=$'\t' read -r tab_id tab cwd proc pid <<< "$row"
-    _window_list_name "$proc" "$pid"
-    tab=$(_window_list_tab_name "$tab")
+    IFS=$'\t' read -r tab_id tab overridden active_cwd cwd proc <<< "$row"
+    [[ $active_cwd == - ]] && active_cwd=
+    [[ $cwd == - ]] && cwd=
+    [[ $proc == - ]] && proc=
+    _window_list_name "$proc"
+    tab=$(_window_list_tab_name "$tab_id" "$tab" "$overridden" "$active_cwd")
     label=$(_window_list_label "$reply[@]" "$cwd")
     # the tab goes along, so the row keeps its header once the tab is gone
     printf '%s\t%s\t%s\t%s\n' "$window_id" "$label" "$tab_id" "$tab" >> "$closed_entries"
@@ -107,21 +105,23 @@ fi
 # by read, tab being IFS whitespace.
 live_list=$(
   local -a ids tab_ids tabs cwds markers names sgrs bells
-  local id tab_id tab cwd proc pid agent_state bell agent_title agent_hint
+  local id tab_id tab overridden active_cwd cwd proc agent_state bell agent_title
   kitty @ ls 2>/dev/null | jq -r '
     .[].tabs[] | . as $tab | .windows[] | select(.is_self | not) | . as $w |
-    [($w.id | tostring), ($tab.id | tostring), ($tab.title),
+    [($w.id | tostring), ($tab.id | tostring), '"$_window_list_tab_jq"',
      ($w.foreground_processes[0].cwd // $w.title // ""),
      ($w.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last),
-     ($w.foreground_processes[-1].pid // "" | tostring),
      ($w.user_vars.agent_state // "-"),
      (if $w.needs_attention then "1" else "-" end),
-     ($w.user_vars.agent_title // "-"),
-     ($w.user_vars.agent_hint // "-")
-    ] | join("\t")
-  ' | while IFS=$'\t' read -r id tab_id tab cwd proc pid agent_state bell agent_title agent_hint; do
-    _window_list_name "$proc" "$pid" "$agent_state" "$agent_title" "$agent_hint"
-    tab=$(_window_list_tab_name "$tab")
+     ($w.user_vars.agent_title // "-")
+    ] | map(if . == "" then "-" else . end) | join("\t")
+  ' | while IFS=$'\t' read -r id tab_id tab overridden active_cwd cwd proc agent_state bell agent_title; do
+    [[ $active_cwd == - ]] && active_cwd=
+    [[ $cwd == - ]] && cwd=
+    [[ $proc == - ]] && proc=
+    [[ $tab == - ]] && tab=
+    _window_list_name "$proc" "$agent_state" "$agent_title"
+    tab=$(_window_list_tab_name "$tab_id" "$tab" "$overridden" "$active_cwd")
     ids+=("$id") tab_ids+=("$tab_id") tabs+=("$tab") cwds+=("$cwd")
     markers+=("$reply[1]") names+=("$reply[2]") sgrs+=("$reply[3]") bells+=("$bell")
   done
