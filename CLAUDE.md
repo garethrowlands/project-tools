@@ -18,6 +18,7 @@ zsh functions/window-tests.zsh
 zsh config/install-tests.zsh
 zsh kitty/demo/tests/demo-tests.zsh
 kitty +launch kitty/demo/tests/test_demo_geometry.py
+kitty +launch kitty/tests/test_kittens.py   # focus_watcher.py and tab_bar.py
 hs -c 'return dofile("'$PWD'/hammerspoon/stack-tests.lua")'   # runs inside Hammerspoon; errors on failure
 hs -c 'return dofile("'$PWD'/hammerspoon/pointer-tests.lua")'  # pointer-follows-focus logic; same way
 hs -c 'return dofile("'$PWD'/hammerspoon/profiles-tests.lua")'  # browser profile switcher logic; same way
@@ -25,13 +26,13 @@ hs -c 'return dofile("'$PWD'/hammerspoon/ide-projects-tests.lua")'  # IDE projec
 (cd ../python/tidy-windows-advise && uv run pytest)
 ```
 
-Each zsh suite exits with code 1 if any test fails. `fzf-tab-unscroll-tests.zsh` runs the Tab widget in a real zsh on a pty, with the test answering the cursor-position queries. `hunk-dock-tests.zsh`, `btop-dock-tests.zsh` and `tab-bar-tests.zsh` run `bin/hunk-dock`, `bin/btop-dock` and `bin/tab-bar` against a fake `kitten`. `ide-tests.zsh` runs `bin/ide` against fake `code` and `open` (project and file-at-line opening). `notes-tests.zsh` has unit tests (temp vault) and integration tests (against `$HOME/notes`). `project-tests.zsh` tests the project picker helpers. `sw-tests.zsh` tests `sw` and its preview (`bin/sw-preview`, against a fake `kitty`) on a temp repo with worktrees. `tidy-windows-tests.zsh` runs `bin/tidy-windows`' apply step against a fake `advise`, `kitty` and `fzf`. `window-tests.zsh` runs `bin/window-list`, `bin/next-agent` and `bin/save-session` against a fake `kitty` and a temp `$HOME` of Claude session files. `tidy-windows-advise`'s pytest suite tests all of its window/git/idle-time/recommendation logic. `kitty/demo`'s suites test the shader demo's geometry, verbs (kitty and Hammerspoon stubbed), card and play; see `kitty/demo/README.md`.
+Each zsh suite exits with code 1 if any test fails. `fzf-tab-unscroll-tests.zsh` runs the Tab widget in a real zsh on a pty, with the test answering the cursor-position queries. `hunk-dock-tests.zsh`, `btop-dock-tests.zsh` and `tab-bar-tests.zsh` run `bin/hunk-dock`, `bin/btop-dock` and `bin/tab-bar` against a fake `kitten`. `ide-tests.zsh` runs `bin/ide` against fake `code` and `open` (project and file-at-line opening). `notes-tests.zsh` has unit tests (temp vault) and integration tests (against `$HOME/notes`). `project-tests.zsh` tests the project picker helpers. `sw-tests.zsh` tests `sw` and its preview (`bin/sw-preview`, against a fake `kitty`) on a temp repo with worktrees. `tidy-windows-tests.zsh` runs `bin/tidy-windows`' apply step against a fake `advise`, `kitty` and `fzf`. `window-tests.zsh` runs `bin/window-list`, `bin/next-agent` and `bin/save-session` against a fake `kitty`, a fake `claude` (canned `agents --json` per config dir) and a temp `$HOME`. `kitty/tests/test_kittens.py` tests the watcher (agent state from `claude agents --json`, titles from the window title) and the tab bar (markers, lines, project names for untitled tabs) with fake kitty windows. `tidy-windows-advise`'s pytest suite tests all of its window/git/idle-time/recommendation logic. `kitty/demo`'s suites test the shader demo's geometry, verbs (kitty and Hammerspoon stubbed), card and play; see `kitty/demo/README.md`.
 
 ## Architecture
 
 Zsh shell tools for navigating projects and notes. Details are split out by area:
 
-- **[docs/project-picker.md](docs/project-picker.md)** — `functions/project.zsh`, `functions/sw.zsh`, `bin/sw-preview`, `bin/switch-project`, `bin/window`(-list), `bin/next-agent`, `bin/tidy-windows` and `python/tidy-windows-advise/advise`, and how Claude Code session names/titles and agent state (blocked/working/done/idle) are looked up for the window switcher.
+- **[docs/project-picker.md](docs/project-picker.md)** — `functions/project.zsh`, `functions/sw.zsh`, `bin/sw-preview`, `bin/switch-project`, `bin/window`(-list), `bin/next-agent`, `bin/tidy-windows` and `python/tidy-windows-advise/advise`, and how Claude Code session names/titles and agent state (blocked/working/done/idle) are looked up for the window switcher, from supported interfaces only (window title, OSC 7501, `claude agents --json`).
 - **[docs/notes.md](docs/notes.md)** — `functions/notes-lib.zsh`, `functions/web.zsh`, `bin/web`, `bin/note`: the notes vault (`$HOME/notes`) tooling.
 - **[docs/ide-tools.md](docs/ide-tools.md)** — `bin/ide`, `bin/close-project`, `bin/project-web`, `bin/hunk-dock`, `bin/btop-dock`, `bin/kitty-resync`.
 - **`zsh/functions/fzf-tab-unscroll.zsh`** — sourced from `~/.zshrc` after fzf-tab; in kitty (outside tmux) scrolls the screen back down after the completion menu closes. See `README.md`.

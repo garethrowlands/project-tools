@@ -91,7 +91,9 @@ ln -s $PWD/kitty/focus_watcher.py ~/.config/kitty/agent_watcher.py   # then: wat
 
 The watcher also logs every focus change of a window (`focus: window N os_window M in|out`) to `~/.cache/project-tools/kitty-focus.log` (rotated at 200KB to `kitty-focus.log.1`). `bin/kitty-resync` logs to it too.
 
-With kitty 0.50 and Claude Code 2.1.295 or later the watcher takes an agent's state straight from its Program Status Protocol records (`window.program_status`), and falls back to Claude's session files for windows without one. Nothing to configure; the protocol is negotiated by Claude Code at startup.
+With kitty 0.50 and Claude Code 2.1.295 or later the watcher takes an agent's state straight from its Program Status Protocol records (`window.program_status`), and falls back to `claude agents --json` (run for `~/.claude` and each `~/.claude-*`) for windows without one. Nothing to configure; the protocol is negotiated by Claude Code at startup.
+
+A claude window's name (`agent_title`) is the title Claude Code sets on its window, so nothing may lock that title: `~/.zshrc`'s `set_kitty_title` must call `kitty @ set-window-title --temporary` (a plain `set-window-title` overrides every later title a program sets), and run at each prompt so the shell's own title comes back after `claude` exits.
 
 ## kitty link handling (`kitty/`)
 
