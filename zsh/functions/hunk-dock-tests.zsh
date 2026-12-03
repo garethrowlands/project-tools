@@ -43,12 +43,12 @@ unset HUNK_DOCK_EDGE HUNK_DOCK_SIZE
 export KITTY_WINDOW_ID=7
 
 out=$(_run)
-_assert_contains "$out" "kitten @ launch --type=window-dock --dock-edge=top --dock-size=65% --match=window_id:7 --keep-focus --var=role=hunk --title=claude --cwd=$_zt/repo hunk diff --watch" \
-  "open: docks Hunk at the top, 65%, in the caller's tab, without taking focus"
+_assert_contains "$out" "kitten @ launch --type=window-dock --dock-edge=top --dock-size=65% --match=window_id:7 --keep-focus --var=role=hunk --title=repo --cwd=$_zt/repo hunk diff --watch" \
+  "open: docks Hunk at the top, 65%, in the caller's tab, without taking focus, named for the project (not the caller's title)"
 _assert_contains "$out" "42" "open: prints the new window's id"
 
 out=$(KITTY_WINDOW_ID=99 _run)
-_assert_contains "$out" "--title=repo " "open: with no title for the calling window, the repo's name"
+_assert_contains "$out" "--title=repo " "open: a caller missing from kitty @ ls makes no difference: the repo's name"
 
 out=$(_run "$_zt/other")
 _assert_contains "$out" "--cwd=$_zt/other hunk diff --watch" "open: a directory argument is the repo"
