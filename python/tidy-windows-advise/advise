@@ -98,10 +98,14 @@ def build_rows(kitty_ls_json: list) -> list[dict]:
                         # the Claude session's name, published by kitty/focus_watcher.py:
                         # a name you gave it, else its generated title
                         "agent_title": (window.get("user_vars") or {}).get("agent_title"),
-                        # what you last asked in it, while it has no title (same source)
-                        "agent_hint": (window.get("user_vars") or {}).get("agent_hint"),
+                        # what the agent is doing (same source)
+                        "agent_state": (window.get("user_vars") or {}).get("agent_state"),
+                        # whether the tab's title is its own (a name you or switch-project
+                        # gave it); kitty gives an untitled tab its active window's title
+                        "tab_title_overridden": tab.get("title_overridden", True),
+                        "is_active": bool(window.get("is_active")),
                         # last foreground process is the front-most running command
-                        # (e.g. `claude`) - used to look up a Claude session name below.
+                        # (e.g. `claude`) - the agent vars only count for a claude window.
                         "pid": fg[-1].get("pid"),
                         "proc": _cmdline_basename(fg[-1].get("cmdline")),
                     }
@@ -109,147 +113,25 @@ def build_rows(kitty_ls_json: list) -> list[dict]:
     return rows
 
 
-# ── Claude session titles ────────────────────────────────────────────────────
-#
-# See zsh/bin/window-list's _window_list_claude_title for the full rationale (this
-# mirrors it): <config-dir>/sessions/<pid>.json's "name" field is NOT the conversation
-# title shown in Claude Code's own UI/history - it's a short slug derived at startup,
-# used as an addressable session name elsewhere. The actual human-facing title is
-# recorded as a `{"type":"ai-title","aiTitle":"..."}` line appended to that session's
-# own transcript, at <config-dir>/projects/*/<sessionId>.jsonl - found by sessionId
-# rather than by reconstructing the project-slug directory name from cwd, since that
-# slug transform is lossy (e.g. "." becomes "-" too, not just "/"). An interactive
-# session can also "park" on a background job (a separate claude process, with its own
-# pid/session file, "kind":"bg") via "parkedJobId" matching the job's own "jobId"; while
-# parked, the interactive session's own transcript typically has no ai-title yet, so the
-# lookup follows parkedJobId to the job's session file and resolves its title the same
-# way. And a `claude` process may run under a non-default config dir (e.g.
-# CLAUDE_CONFIG_DIR=~/.claude-k for a separate work profile), so every ~/.claude*
-# directory with a sessions/ subfolder is searched, not just ~/.claude.
-#
-# All of this is undocumented internal state, so failures here should never be fatal.
-
-
-def _config_dirs(home: Path | None = None) -> list[Path]:
-    home = home or Path.home()
-    return sorted(p for p in home.glob(".claude*") if (p / "sessions").is_dir())
-
-
-def _read_json(path: Path) -> dict | None:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
-def _find_transcript(config_dir: Path, session_id: str) -> Path | None:
-    matches = list((config_dir / "projects").glob(f"*/{session_id}.jsonl"))
-    return matches[0] if matches else None
-
-
-def _last_ai_title(transcript: Path) -> str | None:
-    title = None
-    try:
-        with transcript.open(encoding="utf-8") as f:
-            for line in f:
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if entry.get("type") == "ai-title" and isinstance(entry.get("aiTitle"), str) and entry["aiTitle"]:
-                    title = entry["aiTitle"]
-    except OSError:
-        return None
-    return title
-
-
-def _title_from_session_file(config_dir: Path, session_file: Path) -> str | None:
-    """The best available title recorded in one sessions/<pid>.json: its own ai-title,
-    else (if parked on a background job) that job's title by the same rule, else its
-    own "name" slug."""
-    data = _read_json(session_file)
-    if data is None:
-        return None
-    session_id = data.get("sessionId")
-    if isinstance(session_id, str) and session_id:
-        transcript = _find_transcript(config_dir, session_id)
-        if transcript is not None:
-            title = _last_ai_title(transcript)
-            if title:
-                return title
-    parked_job_id = data.get("parkedJobId")
-    if isinstance(parked_job_id, str) and parked_job_id:
-        for job_file in (config_dir / "sessions").glob("*.json"):
-            if job_file == session_file:
-                continue
-            job_data = _read_json(job_file)
-            if job_data and job_data.get("jobId") == parked_job_id:
-                job_title = _title_from_session_file(config_dir, job_file)
-                if job_title:
-                    return job_title
-                break
-    name = data.get("name")
-    return name if isinstance(name, str) and name else None
-
-
-def _session_file(pid, config_dirs: list[Path] | None = None) -> tuple[Path, Path] | None:
-    """(config dir, session file) of a claude process's pid. Should two config dirs have
-    one for this pid (one left by a dead process whose pid has been reused), the most
-    recently modified is the live process's."""
-    if not pid:
-        return None
-    found = []
-    for config_dir in config_dirs if config_dirs is not None else _config_dirs():
-        session_file = config_dir / "sessions" / f"{pid}.json"
-        if session_file.is_file():
-            found.append((config_dir, session_file))
-    return max(found, key=lambda f: f[1].stat().st_mtime) if found else None
-
-
-def claude_session_name(pid, config_dirs: list[Path] | None = None) -> str | None:
-    """Look up a running Claude Code session's title by its pid."""
-    found = _session_file(pid, config_dirs)
-    return _title_from_session_file(*found) if found else None
-
-
 # ── Claude agent state ───────────────────────────────────────────────────────
 #
-# What the agent in a window is doing, by the same rules as `agent_state` in
-# kitty/focus_watcher.py (tab markers, notifications, and through its user var the
-# window picker and next-agent) - keep the two in step. From the
-# session file's "status" and "statusUpdatedAt" (ms epoch of the last status change):
-#
-#   blocked  "waiting": on you, for a permission or an answer
-#   working  "busy"
-#   done     "idle" or "shell", since after you last looked at the window (its `seen_at`)
-#   idle     "idle" or "shell", and you've seen it
-#
-# The window you are in right now is never "done": you are looking at it.
+# What the agent in a `claude` window is doing comes from the `agent_state` user var
+# kitty/focus_watcher.py publishes (from Claude Code's own OSC 7501 status, else
+# `claude agents --json`), as for the window picker and next-agent; its title from the
+# `agent_title` var (the title Claude Code gives the window). Nothing here reads Claude
+# Code's internal files.
 
 
-def agent_state(status, since_s: float, seen_at, looked_at: bool) -> str | None:
-    if status == "waiting":
+def claude_state_of(agent_state) -> str:
+    """The four states the model is told about, from the watcher's var: `error` needs
+    you like `blocked`; `background` (the turn is over, background work runs) is
+    `idle`; and a claude window with no var (no watcher, or not seen yet) is `idle` too,
+    so every claude window has a state and protect_active_agents keeps it."""
+    if agent_state in ("blocked", "working", "done", "idle"):
+        return agent_state
+    if agent_state == "error":
         return "blocked"
-    if status == "busy":
-        return "working"
-    if status in ("idle", "shell"):
-        if str(seen_at or "").isdigit() and not looked_at and since_s > int(seen_at):
-            return "done"
-        return "idle"
-    return None
-
-
-def claude_agent_state(pid, seen_at, looked_at: bool, config_dirs: list[Path] | None = None) -> str | None:
-    """A running Claude Code session's agent state by its pid, None if it can't be told."""
-    found = _session_file(pid, config_dirs)
-    data = _read_json(found[1]) if found else None
-    if not data:
-        return None
-    try:
-        since_s = float(data.get("statusUpdatedAt") or 0) / 1000
-    except (TypeError, ValueError):
-        return None
-    return agent_state(data.get("status"), since_s, seen_at, looked_at)
+    return "idle"
 
 
 # ── idle time ────────────────────────────────────────────────────────────────
@@ -367,24 +249,10 @@ def build_windows_payload(
                     row["is_focused"],
                 ),
                 "git": git_cache.get(row["cwd"]),
-                # Only trust a pid's session file when that pid is *currently* running
-                # claude (kitty's own live process data) - a pid whose claude session
-                # ended and got reused by an unrelated process must not show a stale title.
-                # the agent_title var the watcher publishes first (it knows a name you gave
-                # the session), else the quoted last prompt it publishes for a session with
-                # no title yet, else the session files
-                "claude_session": (
-                    row.get("agent_title")
-                    or (f"\u201c{row['agent_hint']}\u201d" if row.get("agent_hint") else None)
-                    or claude_session_name(row.get("pid"))
-                )
-                if is_claude
-                else None,
-                "claude_state": (
-                    claude_agent_state(row.get("pid"), row.get("seen_at"), row["id"] == current_window_id)
-                    if is_claude
-                    else None
-                ),
+                # the agent vars only count while the window is running claude: one left
+                # on a window that has since stopped running it is stale
+                "claude_session": row.get("agent_title") if is_claude else None,
+                "claude_state": claude_state_of(row.get("agent_state")) if is_claude else None,
             }
         )
     return windows
@@ -405,12 +273,20 @@ def project_label(window: dict) -> str:
 
 
 def tab_name(title: str) -> str:
-    """A tab's name for matching against projects: the last component of its title.
-
-    A tab made by switch-project is titled with the bare project name; one with no
-    explicit title shows its window's title, a path relative to the project roots.
-    """
+    """The last component of a tab's title (a tab made by switch-project is titled with
+    the bare project name; one titled by hand may be a path)."""
     return title.rstrip("/").rsplit("/", 1)[-1]
+
+
+def tab_label(members: list[dict]) -> str:
+    """A tab's name for matching against projects. A tab with a title of its own goes by
+    it; an untitled one shows its active window's title - for a claude window, the
+    conversation - so it goes by the project its active window (else its first) is in."""
+    first = members[0]
+    if first.get("tab_title_overridden", True):
+        return tab_name(first.get("tab_title") or "")
+    active = next((w for w in members if w.get("is_active")), first)
+    return project_label(active)
 
 
 def plan_moves(windows: list[dict]) -> dict[int, int | str]:
@@ -430,7 +306,7 @@ def plan_moves(windows: list[dict]) -> dict[int, int | str]:
 
     def owner(tab_id: int) -> str | None:
         members = by_tab[tab_id]
-        title = tab_name(members[0].get("tab_title") or "")
+        title = tab_label(members)
         if title in labels:
             return title
         counts = Counter(project_label(w) for w in members).most_common(2)
@@ -444,7 +320,7 @@ def plan_moves(windows: list[dict]) -> dict[int, int | str]:
     for label in sorted(labels):
         members = [w for w in windows if project_label(w) == label]
         counts = Counter(w["tab_id"] for w in members if owners[w["tab_id"]] == label)
-        titled = lambda tab: tab_name(by_tab[tab][0].get("tab_title") or "") == label  # noqa: E731
+        titled = lambda tab: tab_label(by_tab[tab]) == label  # noqa: E731
         home = min(counts, key=lambda tab: (not titled(tab), -counts[tab], tab)) if counts else None
         for w in members:
             tab_owner = owners[w["tab_id"]]
@@ -489,8 +365,7 @@ of another window already open on the same project - which only ever applies to 
 running claude in the same directory, on the same branch, are two different conversations, never duplicates,
 whatever their git state; the same goes for any two windows running different commands. A window's claude_session field, if present, names
 the Claude Code session running there - a distinctive name (not a generic default) suggests active,
-purposeful work and is a reason to lean toward "keep". One in quotation marks is not a name but what was last
-asked in a session that has none yet: it says what the session is about. A window whose processes are just fzf under a
+purposeful work and is a reason to lean toward "keep". A window whose processes are just fzf under a
 shell script is a picker someone left open; once it has been idle a while it is safe to close. Its claude_state field says what that session
 is doing: "working" (mid-task), "blocked" (waiting on the user for a permission or an answer), "done"
 (finished, and the user has not looked at the result yet) or "idle" (finished, and the user has seen

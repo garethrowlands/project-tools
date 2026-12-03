@@ -152,136 +152,19 @@ def test_build_rows_no_overlays_without_groups():
     assert module.build_rows(make_kitty_ls({7: [make_window(1, "/p/a")]}))[0]["is_overlay"] is False
 
 
-# --- claude_session_name ---
+# --- claude state, from the watcher's agent_state var ---
 
 
-def make_config_dir(base: Path, name: str = ".claude") -> Path:
-    config_dir = base / name
-    (config_dir / "sessions").mkdir(parents=True)
-    (config_dir / "projects").mkdir(parents=True)
-    return config_dir
-
-
-def write_session(config_dir: Path, pid: int, **fields) -> Path:
-    path = config_dir / "sessions" / f"{pid}.json"
-    path.write_text(json.dumps({"pid": pid, **fields}))
-    return path
-
-
-def write_transcript(config_dir: Path, session_id: str, ai_titles: list[str]) -> Path:
-    project_dir = config_dir / "projects" / "some-project"
-    project_dir.mkdir(parents=True, exist_ok=True)
-    path = project_dir / f"{session_id}.jsonl"
-    lines = [json.dumps({"type": "ai-title", "aiTitle": title}) for title in ai_titles]
-    path.write_text("\n".join(lines) + "\n" if lines else "")
-    return path
-
-
-def test_claude_session_name_prefers_ai_title_over_name_slug(tmp_path):
+def test_claude_state_of_maps_watcher_states():
     module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    write_session(config_dir, 1234, sessionId="sid-1", name="project-tools-8f")
-    write_transcript(config_dir, "sid-1", ["first draft title", "Window switcher fzf colors"])
-    assert module.claude_session_name(1234, config_dirs=[config_dir]) == "Window switcher fzf colors"
+    assert [module.claude_state_of(s) for s in ("blocked", "working", "done", "idle", "error", "background", None, "new")] == \
+        ["blocked", "working", "done", "idle", "blocked", "idle", "idle", "idle"]
 
 
-def test_claude_session_name_falls_back_to_name_slug_without_ai_title(tmp_path):
-    module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    write_session(config_dir, 1234, sessionId="sid-1", name="project-tools-8f")
-    assert module.claude_session_name(1234, config_dirs=[config_dir]) == "project-tools-8f"
-
-
-def test_claude_session_name_follows_parked_job_id(tmp_path):
-    module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    # interactive session, parked on a background job, with no ai-title of its own yet
-    write_session(config_dir, 7121, sessionId="sid-interactive", name="context-e1", parkedJobId="job-1")
-    write_transcript(config_dir, "sid-interactive", [])
-    # the background job's own session, with a descriptive name
-    write_session(config_dir, 13848, sessionId="sid-job", name="sources/ publishing design", jobId="job-1")
-    assert module.claude_session_name(7121, config_dirs=[config_dir]) == "sources/ publishing design"
-
-
-def test_claude_session_name_prefers_own_ai_title_over_parked_job(tmp_path):
-    module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    write_session(config_dir, 7121, sessionId="sid-interactive", name="context-e1", parkedJobId="job-1")
-    write_transcript(config_dir, "sid-interactive", ["actual title"])
-    write_session(config_dir, 13848, sessionId="sid-job", name="sources/ publishing design", jobId="job-1")
-    assert module.claude_session_name(7121, config_dirs=[config_dir]) == "actual title"
-
-
-def test_claude_session_name_searches_multiple_config_dirs(tmp_path):
-    module = load_module()
-    default_dir = make_config_dir(tmp_path, ".claude")
-    work_dir = make_config_dir(tmp_path, ".claude-k")
-    write_session(work_dir, 9999, sessionId="sid-work", name="work-slug")
-    assert module.claude_session_name(9999, config_dirs=[default_dir, work_dir]) == "work-slug"
-
-
-def test_claude_session_name_missing_file_returns_none(tmp_path):
-    module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    assert module.claude_session_name(9999, config_dirs=[config_dir]) is None
-
-
-def test_claude_session_name_no_pid_returns_none(tmp_path):
-    module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    assert module.claude_session_name(None, config_dirs=[config_dir]) is None
-
-
-def test_claude_session_name_malformed_file_returns_none(tmp_path):
-    module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    (config_dir / "sessions" / "1234.json").write_text("not json")
-    assert module.claude_session_name(1234, config_dirs=[config_dir]) is None
-
-
-def test_claude_session_name_prefers_newest_file_across_config_dirs(tmp_path):
-    import os
-
-    module = load_module()
-    default_dir = make_config_dir(tmp_path, ".claude")
-    work_dir = make_config_dir(tmp_path, ".claude-k")
-    stale = write_session(default_dir, 9999, name="stale-slug")
-    write_session(work_dir, 9999, name="live-slug")
-    os.utime(stale, (1, 1))
-    assert module.claude_session_name(9999, config_dirs=[default_dir, work_dir]) == "live-slug"
-
-
-# --- agent state ---
-
-
-def test_agent_state_table():
-    module = load_module()
-    assert module.agent_state("waiting", 200, "100", False) == "blocked"
-    assert module.agent_state("busy", 200, "100", False) == "working"
-    assert module.agent_state("idle", 200, "100", False) == "done"
-    assert module.agent_state("shell", 200, "100", False) == "done"
-    assert module.agent_state("idle", 50, "100", False) == "idle"
-    assert module.agent_state("idle", 200, "100", True) == "idle"  # you're looking at it
-    assert module.agent_state("idle", 200, None, False) == "idle"  # watcher never saw the window
-    assert module.agent_state("something-new", 200, "100", False) is None
-
-
-def test_claude_agent_state_reads_session_file(tmp_path):
-    module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    write_session(config_dir, 1234, status="idle", statusUpdatedAt=200_000)
-    assert module.claude_agent_state(1234, "100", False, config_dirs=[config_dir]) == "done"
-    assert module.claude_agent_state(1234, "300", False, config_dirs=[config_dir]) == "idle"
-
-
-def test_claude_agent_state_missing_or_malformed_is_none(tmp_path):
-    module = load_module()
-    config_dir = make_config_dir(tmp_path)
-    assert module.claude_agent_state(1234, "100", False, config_dirs=[config_dir]) is None
-    (config_dir / "sessions" / "1234.json").write_text("not json")
-    assert module.claude_agent_state(1234, "100", False, config_dirs=[config_dir]) is None
-    write_session(config_dir, 1235, status="idle", statusUpdatedAt="soon")
-    assert module.claude_agent_state(1235, "100", False, config_dirs=[config_dir]) is None
+def test_nothing_reads_claude_code_internal_files():
+    text = SCRIPT.read_text()
+    for internal in ("sessions/", ".jsonl", "ai-title", "parkedJobId", "statusUpdatedAt", "nameSource"):
+        assert internal not in text, internal
 
 
 # --- kitty_now / idle_seconds / idle_label ---
@@ -430,14 +313,6 @@ def test_build_windows_payload_merges_and_dedupes_git(tmp_path):
     assert windows[1]["idle_label"] == "active in tab"
 
 
-def test_build_windows_payload_includes_claude_session(monkeypatch):
-    module = load_module()
-    monkeypatch.setattr(module, "claude_session_name", lambda pid: "my-session" if pid == 42 else None)
-    rows = [{"id": 1, "tab_id": 1, "cwd": "/p/a", "is_focused": False, "last_focused_at": 0.0, "pid": 42, "proc": "claude"}]
-    windows = module.build_windows_payload(rows, {}, kitty_now_s=0.0, now_epoch_s=0.0)
-    assert windows[0]["claude_session"] == "my-session"
-
-
 def test_build_rows_reads_agent_title_user_var():
     module = load_module()
     window = {**make_window(1, "/p/a"), "user_vars": {"agent_title": "fluent modules review"}}
@@ -445,72 +320,54 @@ def test_build_rows_reads_agent_title_user_var():
     assert module.build_rows(make_kitty_ls({7: [make_window(1, "/p/a")]}))[0]["agent_title"] is None
 
 
-def test_build_windows_payload_prefers_the_agent_title_var(monkeypatch):
+def test_build_rows_reads_agent_state_tab_title_overridden_and_is_active():
     module = load_module()
-    monkeypatch.setattr(module, "claude_session_name", lambda pid: "file-title")
+    window = {**make_window(1, "/p/a"), "user_vars": {"agent_state": "done"}, "is_active": True}
+    ls = make_kitty_ls({7: [window]})
+    ls[0]["tabs"][0]["title_overridden"] = False
+    row = module.build_rows(ls)[0]
+    assert (row["agent_state"], row["tab_title_overridden"], row["is_active"]) == ("done", False, True)
+    # a kitty that doesn't say: the title is taken to be the tab's own
+    assert module.build_rows(make_kitty_ls({7: [make_window(1, "/p/a")]}))[0]["tab_title_overridden"] is True
+    assert "agent_hint" not in row
+
+
+def test_build_windows_payload_title_is_the_agent_title_var():
+    module = load_module()
     row = {"id": 1, "tab_id": 1, "cwd": "/p/a", "is_focused": False, "last_focused_at": 0.0, "pid": 42, "proc": "claude"}
     named = module.build_windows_payload([{**row, "agent_title": "fluent modules review"}], {}, kitty_now_s=0.0, now_epoch_s=0.0)
     assert named[0]["claude_session"] == "fluent modules review"
-    # no var (a window the watcher has not seen, or a session with no real title yet): the session files
     unnamed = module.build_windows_payload([{**row, "agent_title": None}], {}, kitty_now_s=0.0, now_epoch_s=0.0)
-    assert unnamed[0]["claude_session"] == "file-title"
+    assert unnamed[0]["claude_session"] is None
 
 
-def test_build_rows_reads_agent_hint_user_var():
+def test_build_windows_payload_ignores_a_stale_agent_title_on_a_non_claude_window():
     module = load_module()
-    window = {**make_window(1, "/p/a"), "user_vars": {"agent_hint": "which service owns the invoice?"}}
-    assert module.build_rows(make_kitty_ls({7: [window]}))[0]["agent_hint"] == "which service owns the invoice?"
-    assert module.build_rows(make_kitty_ls({7: [make_window(1, "/p/a")]}))[0]["agent_hint"] is None
-
-
-def test_build_windows_payload_quotes_the_agent_hint_after_the_title(monkeypatch):
-    module = load_module()
-    monkeypatch.setattr(module, "claude_session_name", lambda pid: "slug-1a")
-    row = {"id": 1, "tab_id": 1, "cwd": "/p/a", "is_focused": False, "last_focused_at": 0.0, "pid": 42, "proc": "claude",
-           "agent_title": None, "agent_hint": "which service owns the invoice?"}
-    hinted = module.build_windows_payload([row], {}, kitty_now_s=0.0, now_epoch_s=0.0)
-    assert hinted[0]["claude_session"] == "\u201cwhich service owns the invoice?\u201d"
-    titled = module.build_windows_payload([{**row, "agent_title": "Real title"}], {}, kitty_now_s=0.0, now_epoch_s=0.0)
-    assert titled[0]["claude_session"] == "Real title"
-    # neither var (a window the watcher has not seen): the session files
-    neither = module.build_windows_payload([{**row, "agent_hint": None}], {}, kitty_now_s=0.0, now_epoch_s=0.0)
-    assert neither[0]["claude_session"] == "slug-1a"
-
-
-def test_build_windows_payload_ignores_a_stale_agent_title_on_a_non_claude_window(monkeypatch):
-    module = load_module()
-    monkeypatch.setattr(module, "claude_session_name", lambda pid: None)
     row = {"id": 1, "tab_id": 1, "cwd": "/p/a", "is_focused": False, "last_focused_at": 0.0, "pid": 42, "proc": "zsh", "agent_title": "old"}
     assert module.build_windows_payload([row], {}, kitty_now_s=0.0, now_epoch_s=0.0)[0]["claude_session"] is None
 
 
-def test_build_windows_payload_skips_claude_session_lookup_for_non_claude_proc(monkeypatch):
+def test_build_windows_payload_claude_state_from_the_agent_state_var():
     module = load_module()
-    monkeypatch.setattr(module, "claude_session_name", lambda pid: "my-session")
-    rows = [{"id": 1, "tab_id": 1, "cwd": "/p/a", "is_focused": False, "last_focused_at": 0.0, "pid": 42, "proc": "vim"}]
-    windows = module.build_windows_payload(rows, {}, kitty_now_s=0.0, now_epoch_s=0.0)
-    assert windows[0]["claude_session"] is None
-
-
-def test_build_windows_payload_includes_claude_state(monkeypatch):
-    module = load_module()
-    monkeypatch.setattr(module, "claude_session_name", lambda pid: None)
-    calls = []
-
-    def fake_state(pid, seen_at, looked_at):
-        calls.append((pid, seen_at, looked_at))
-        return "done"
-
-    monkeypatch.setattr(module, "claude_agent_state", fake_state)
-    base = {"cwd": "/p/a", "last_focused_at": 0.0, "is_focused": False, "seen_at": "100"}
+    base = {"cwd": "/p/a", "last_focused_at": 0.0, "is_focused": False}
     rows = [
-        {**base, "id": 1, "pid": 41, "proc": "claude"},
-        {**base, "id": 2, "pid": 42, "proc": "claude"},
-        {**base, "id": 3, "pid": 43, "proc": "zsh"},
+        {**base, "id": 1, "proc": "claude", "agent_state": "done"},
+        {**base, "id": 2, "proc": "claude", "agent_state": "background"},
+        {**base, "id": 3, "proc": "claude"},
+        {**base, "id": 4, "proc": "zsh", "agent_state": "done"},
     ]
-    windows = module.build_windows_payload(rows, {}, kitty_now_s=0.0, now_epoch_s=0.0, current_window_id=2)
-    assert [w["claude_state"] for w in windows] == ["done", "done", None]
-    assert calls == [(41, "100", False), (42, "100", True)]
+    windows = module.build_windows_payload(rows, {}, kitty_now_s=0.0, now_epoch_s=0.0)
+    assert [w["claude_state"] for w in windows] == ["done", "idle", "idle", None]
+
+
+def test_a_claude_window_without_agent_state_is_never_closed():
+    module = load_module()
+    row = {"id": 1, "tab_id": 1, "cwd": "/p/a", "is_focused": False, "last_focused_at": 0.0, "proc": "claude", "processes": ["claude"], "running": []}
+    windows = module.build_windows_payload([row], {}, kitty_now_s=0.0, now_epoch_s=0.0)
+    recs = {"recommendations": [{"id": 1, "action": "close", "reason": "idle"}]}
+    merged = module.merge_actions(windows, recs, {})
+    assert merged[0]["action"] == "close"  # what the model said
+    assert module.protect_active_agents(merged)[0]["action"] == "keep"
 
 
 # --- project_key / project_label ---
@@ -540,11 +397,12 @@ def test_project_key_falls_back_to_cwd_without_git():
 # --- plan_moves ---
 
 
-def _w(id, tab_id, cwd, root=None, tab_title="", project_root=None):
+def _w(id, tab_id, cwd, root=None, tab_title="", project_root=None, overridden=True, active=False):
     git = {"root": root or cwd}
     if project_root:
         git["project_root"] = project_root
-    return {"id": id, "tab_id": tab_id, "tab_title": tab_title, "cwd": cwd, "git": git}
+    return {"id": id, "tab_id": tab_id, "tab_title": tab_title, "tab_title_overridden": overridden, "is_active": active,
+            "cwd": cwd, "git": git}
 
 
 def test_plan_moves_single_tab_project_no_move():
@@ -582,6 +440,13 @@ def test_plan_moves_tab_titled_for_project_is_home_even_with_fewer_windows():
 def test_plan_moves_matches_tab_title_by_last_path_component():
     module = load_module()
     windows = [_w(1, 1, "/p/a", tab_title="github.com/me/a"), _w(2, 2, "/p/a"), _w(3, 2, "/p/a")]
+    assert module.plan_moves(windows) == {2: 1, 3: 1}
+
+
+def test_plan_moves_untitled_tab_is_named_for_its_active_windows_project():
+    module = load_module()
+    # kitty shows an untitled tab's active window's title: for a claude window, the conversation
+    windows = [_w(1, 1, "/p/a", tab_title="Fix tabs", overridden=False, active=True), _w(2, 2, "/p/a"), _w(3, 2, "/p/a")]
     assert module.plan_moves(windows) == {2: 1, 3: 1}
 
 
