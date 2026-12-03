@@ -812,6 +812,37 @@ tb.get_boss = lambda: None
 check('tab marker: an error draws nothing', tb.draw_title({'tab_id': 7, 'fmt': fmt}) == '')
 check('tab marker: an error still draws the title', tb.draw_title({'tab_id': 7, 'fmt': fmt, 'title': 'a/b'}) == 'a/b')
 
+# tab_bar.py: a tab with no name of its own is labelled with its project, not
+# the window title kitty would show (for a claude window, the conversation)
+proj_root = os.path.realpath(tempfile.mkdtemp(prefix='kitty-tab-label-'))
+repo = os.path.join(proj_root, 'shop-api')
+os.makedirs(os.path.join(repo, 'src'))
+subprocess.run(['git', 'init', '-q', repo], check=True)
+subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'], check=True)
+subprocess.run(['git', '-C', repo, 'worktree', 'add', '-q', os.path.join(proj_root, 'fix-tabs')], check=True)
+os.makedirs(os.path.join(proj_root, 'plain'))
+check('project_label: a repo subdirectory is the repo', tb.project_label(os.path.join(repo, 'src')) == 'shop-api', tb.project_label(os.path.join(repo, 'src')))
+check('project_label: a linked worktree is its main repo', tb.project_label(os.path.join(proj_root, 'fix-tabs')) == 'shop-api', tb.project_label(os.path.join(proj_root, 'fix-tabs')))
+check('project_label: not a repo is the directory', tb.project_label(os.path.join(proj_root, 'plain')) == 'plain', tb.project_label(os.path.join(proj_root, 'plain')))
+check('project_label: no cwd is nothing', tb.project_label('') == '')
+
+
+def labelled(name, cwd, title='Fix tabs'):
+    win = type('W', (), {'user_vars': {}, 'cwd_of_child': cwd})()
+
+    class LTab(list):
+        pass
+    tab = LTab([win])
+    tab.name, tab.active_window = name, win
+    tb.get_boss = lambda: type('Boss', (), {'tab_for_id': lambda self, i: tab})()
+    return tb.draw_title({'tab_id': 7, 'fmt': fmt, 'title': title})
+
+
+check('tab label: an untitled tab shows its project', labelled('', os.path.join(repo, 'src')) == 'shop-api', labelled('', os.path.join(repo, 'src')))
+check('tab label: a named tab keeps its title', labelled('proj', os.path.join(repo, 'src'), 'proj') == 'proj', labelled('proj', os.path.join(repo, 'src'), 'proj'))
+check('tab label: untitled with no cwd keeps the title', labelled('', None, 'a/b') == 'a/b', labelled('', None, 'a/b'))
+tb.get_boss = lambda: None
+
 # tab_bar.py: the title follows the marker, a path cut down to its last directory
 for title, want in (
     ('project-tools', 'project-tools'),
@@ -946,9 +977,8 @@ check('lines: the marker\'s cell is kept when nothing has a marker', lines(TW('i
 check('lines: the status icon shows without a session title', lines(TW('working', '', '5'), TW('idle', 'B', '1')) == [W, cy('B', ' ')])
 check('lines: and alone', lines(TW('blocked', '', '5')) == [B])
 check('lines: an idle agent with no title is "claude", lined up', lines(TW('working', 'A', '5'), TW('idle', '', '1')) == [cy('A', W), ' claude'])
-check('lines: an untitled agent shows its last prompt, quoted', lines(TW('idle', '', '5', hint='which service?'), TW('idle', '', '1', hint='And ADR-0011? Tersely please')) == [cy('\u201cwhich service?', ' '), cy('\u201cAnd ADR-0011? Ter…', ' ')])
-check('lines: a marked untitled agent shows the marker, then the prompt', lines(TW('working', '', '5', hint='fix it'), TW('idle', 'Named', '1')) == [cy('\u201cfix it', W), cy('Named', ' ')])
-check('lines: a title beats the hint', lines(TW('idle', 'Named', '5', hint='fix it')) == [cy('Named', ' ')])
+check('lines: an untitled working agent shows just its marker', lines(TW('working', '', '5'), TW('idle', 'Named', '1')) == [cy('', W), cy('Named', ' ')], lines(TW('working', '', '5'), TW('idle', 'Named', '1')))
+check('lines: a left-over agent_hint is not shown', lines(TW('working', '', '5', hint='fix it')) == [cy('', W)], lines(TW('working', '', '5', hint='fix it')))
 check('lines: two untitled idle agents', lines(TW('idle', '', '5'), TW('idle', '', '1')) == [' claude', ' claude'])
 check('lines: commands follow the agents', lines(TW(prompt=False, cmd='pnpm dev'), TW('working', 'A', '5')) == [cy('A', W), ' pnpm dev'])
 check('lines: commands alone have the gutter too', lines(TW(prompt=False, cmd='pnpm dev'), TW(prompt=False, cmd='tail -f log')) == [' pnpm dev', ' tail -f log'])

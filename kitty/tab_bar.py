@@ -20,8 +20,8 @@ to date.
 
 With `tab_bar_edge left` (or right) and `tab_title_max_lines` above 1 a line
 for each agent follows the title, led by its marker, in front of the Claude
-session title (`agent_title`, also from focus_watcher.py) or what was last asked
-in it (`agent_hint`), then a line for each other window; see status_lines. In a
+session title (`agent_title`, also from focus_watcher.py), then a line for each
+other window; see status_lines. In a
 horizontal bar, where kitty drops everything after the first line, the
 most pressing agent's marker leads the title instead, and nothing follows it.
 
@@ -29,6 +29,10 @@ The activity symbol (`tab_activity_symbol`, in red) is kitty's, but only for
 windows without an agent: Claude Code repaints when it loses focus, which kitty
 counts as activity, so a tab of agents would always show it. Agents have their
 marker instead. The symbol stays on the first line, with the bell.
+
+A tab with no name of its own (one you made by detaching a window, say) would
+show its active window's title, which for a `claude` window is the
+conversation's; it shows its project instead (tab_label).
 
 A title that is a path keeps its last directory whole and cuts the ones above
 it to their first letter, fish style, dropping all but the nearest few:
@@ -173,9 +177,8 @@ def program_entries(tab: Any) -> list[tuple[str, str, str]]:
 def agent_entries(data: dict[str, Any], tab: Any) -> list[tuple[str, str, str]]:
     # (marker, session title, 'agent') of each agent in the tab, the most
     # pressing first and, of equals, the most recently changed. An agent with no
-    # title yet shows what you last asked in it (`agent_hint`), in the same colour,
-    # in quotes so as not to be taken for a name; with neither, it is just the
-    # marker, or for an idle one the word "claude", so that it still shows that it is there.
+    # title yet is just its marker, or for an idle one the word "claude", so that
+    # it still shows that it is there.
     agents = []
     for window in tab:
         state = window.user_vars.get('agent_state')
@@ -183,16 +186,13 @@ def agent_entries(data: dict[str, Any], tab: Any) -> list[tuple[str, str, str]]:
             rank = PRESSING.index(state) if state in PRESSING else len(PRESSING)
             at = float(window.user_vars.get('agent_state_at') or '0')
             title = str(window.user_vars.get('agent_title') or '')
-            hint = str(window.user_vars.get('agent_hint') or '')
-            agents.append((rank, -at, state, title, hint))
+            agents.append((rank, -at, state, title))
     agents.sort(key=lambda a: a[:2])
     entries = []
-    for _, _, state, title, hint in agents:
+    for _, _, state, title in agents:
         mark = state_marker(data, state)
         if title:
             entries.append((mark, title, 'agent'))
-        elif hint:
-            entries.append((mark, f'\u201c{hint}', 'agent'))
         elif state in ('idle', 'background'):
             entries.append((mark, 'claude', 'program'))
         else:
@@ -204,8 +204,7 @@ def status_lines(data: dict[str, Any]) -> list[str]:
     # what a vertical tab (tab_title_max_lines 2 or more) says below its title:
     # a line for each agent, the most pressing first: its marker (! ✓ …) then
     # its Claude session title, in the dim colour like every line but the
-    # first; just the marker until the session has a title, else a quote of what
-    # was last asked in it. Then a line for each command running in a
+    # first; just the marker until the session has a title. Then a line for each command running in a
     # window that isn't an agent. When there are more than there are lines, the
     # last says how many more ("+3 more"); with a single line, it is the most
     # pressing agent's, and "+N" for its other agents. No lines, so the tab
@@ -271,8 +270,66 @@ def lead_marker(data: dict[str, Any]) -> str:
         return ''
 
 
+# cwd -> its project's name
+project_labels: dict[str, str] = {}
+
+
+def project_label(cwd: str) -> str:
+    """The name of the project `cwd` is in, by the rule of `_project_tab_name` in
+    zsh/functions/project.zsh, which names the tabs switch-project makes: the
+    repo's directory name, a linked worktree's main repo's, else the directory's
+    own name. Read from the files git keeps, without running git: it is called
+    for every tab drawn."""
+    if not cwd:
+        return ''
+    if cwd in project_labels:
+        return project_labels[cwd]
+    import os
+    label = os.path.basename(cwd.rstrip('/'))
+    d = cwd
+    while True:
+        dot_git = os.path.join(d, '.git')
+        if os.path.isdir(dot_git):
+            label = os.path.basename(d)
+            break
+        if os.path.isfile(dot_git):
+            # a linked worktree: .git says `gitdir: <main>/.git/worktrees/<name>`,
+            # whose commondir file leads back to <main>/.git
+            try:
+                with open(dot_git) as f:
+                    gitdir = f.read().strip().removeprefix('gitdir:').strip()
+                gitdir = os.path.join(d, gitdir)
+                with open(os.path.join(gitdir, 'commondir')) as f:
+                    common = os.path.realpath(os.path.join(gitdir, f.read().strip()))
+                label = os.path.basename(os.path.dirname(common)) if os.path.basename(common) == '.git' else os.path.basename(d)
+            except Exception:
+                label = os.path.basename(d)
+            break
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    project_labels[cwd] = label
+    return label
+
+
+def tab_label(tab: Any, title: str) -> str:
+    # a tab's name if it has one; kitty gives an untitled tab its active window's
+    # title, which for a claude window is the conversation, so that one is
+    # named for the project its active window is in
+    name = getattr(tab, 'name', None) if tab is not None else None
+    if name is None or name:
+        return title
+    window = getattr(tab, 'active_window', None)
+    return project_label(str(getattr(window, 'cwd_of_child', '') or '')) or title
+
+
 def draw_title(data: dict[str, Any]) -> str:
-    title = activity(data) + short_title(str(data.get('title', '')), *dim_colour(data))
+    try:
+        tab = get_boss().tab_for_id(data['tab_id'])
+    except Exception:
+        tab = None
+    title = activity(data) + short_title(tab_label(tab, str(data.get('title', ''))), *dim_colour(data))
     if not vertical():
         mark = lead_marker(data)
         return f'{mark} {title}' if mark else title
