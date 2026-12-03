@@ -423,6 +423,7 @@ for status, since, seen_at, looked_at, want in [
 class AgentWindow:
     def __init__(self, id, pid, proc='claude', seen_at='1000', cwd='/p/shop-api'):
         self.id, self.os_window_id, self.cwd_of_child = id, 1, cwd
+        self.title, self.tab_name = 'Claude Code', 'proj'
         self.user_vars = {'seen_at': seen_at} if seen_at else {}
         self.child = type('Child', (), {'foreground_processes': [{'pid': 1, 'cmdline': ['-zsh']}, {'pid': pid, 'cmdline': [f'/usr/local/bin/{proc}']}]})()
 
@@ -433,7 +434,7 @@ class AgentWindow:
             self.user_vars[key] = val
 
     def tabref(self):
-        return type('Tab', (), {'effective_title': 'proj'})()
+        return type('Tab', (), {'name': self.tab_name, 'effective_title': self.tab_name or self.title})()
 
 
 class AgentBoss:
@@ -457,13 +458,6 @@ class AgentBoss:
 
     def set_active_window(self, window, switch_os_window_if_needed=False):
         self.focused.append((window, switch_os_window_if_needed))
-
-
-def write_session_file(home, pid, status, since, config='.claude'):
-    # an internal sessions/<pid>.json, for the title tests until titles move off them
-    os.makedirs(os.path.join(home, config, 'sessions'), exist_ok=True)
-    with open(os.path.join(home, config, 'sessions', f'{pid}.json'), 'w') as fh:
-        json.dump({'pid': pid, 'status': status, 'statusUpdatedAt': since * 1000}, fh)
 
 
 real_home, agent_home = os.environ.get('HOME'), os.path.realpath(tempfile.mkdtemp(prefix='kitty-agent-test-'))
@@ -728,158 +722,51 @@ s1.program_status.records = []
 fw.on_program_status_change(boss, s1, {})
 check('state_at: cleared with the state', 'agent_state_at' not in s1.user_vars, s1.user_vars)
 
-# agent_title: the Claude session's title, for the second line of a vertical tab
-def write_titled_session(pid, session_id, status='busy', name=None, parked=None, job=None, config='.claude'):
-    write_session(agent_home, pid, status, 3000, config)
-    write_session_file(agent_home, pid, status, 3000, config)
-    path = os.path.join(agent_home, config, 'sessions', f'{pid}.json')
-    with open(path) as fh:
-        data = json.load(fh)
-    data.update({k: v for k, v in (('sessionId', session_id), ('name', name), ('parkedJobId', parked), ('jobId', job)) if v})
-    with open(path, 'w') as fh:
-        json.dump(data, fh)
+# agent_title: the title Claude Code gives the window, for the second line of a vertical tab
+for raw, want in [('✳ Claude Code', ''), ('Claude Code', ''), ('claude', ''), ('CLAUDE CODE', ''), ('', ''),
+                  ('✳ Fix tabs', 'Fix tabs'), ('✻ · Fix tabs', 'Fix tabs'), ('my renamed test', 'my renamed test'),
+                  ('"TypeSpec lives in each service"', '"TypeSpec lives in each service"'), ('2026 plan', '2026 plan')]:
+    check(f'clean_title {raw!r} -> {want!r}', fw.clean_title(raw) == want, fw.clean_title(raw))
 
-
-def transcript(session_id, *lines, config='.claude', mode='w'):
-    d = os.path.join(agent_home, config, 'projects', '-p-shop-api')
-    os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, f'{session_id}.jsonl'), mode) as fh:
-        for line in lines:
-            fh.write(line)
-
-
-def ai(title):
-    return json.dumps({'type': 'ai-title', 'aiTitle': title}) + '\n'
-
-
-user_line = json.dumps({'type': 'user', 'message': 'hi'}) + '\n'
 t1 = AgentWindow(31, 531)
 boss = AgentBoss(t1)
 boss.active_window = t1
-write_titled_session(531, 'sid531', name='shop-api-1a')
-transcript('sid531', user_line, ai('First title'), user_line)
+write_session(agent_home, 531, 'busy')
+t1.title = '✳ Fix tabs'
 fw.poll(boss)
-check('title: the last ai-title of the transcript is published', t1.user_vars.get('agent_title') == 'First title', t1.user_vars)
+check('title: the window title is published, cleaned', t1.user_vars.get('agent_title') == 'Fix tabs', t1.user_vars)
 dirty = boss.dirty
 fw.poll(boss)
 check('title: nothing is redrawn while it stays', boss.dirty == dirty, (boss.dirty, dirty))
-transcript('sid531', ai('Second title'), mode='a')
+t1.title = 'Second title'
+fw.on_title_change(boss, t1, {'title': t1.title})
+check('title: a title change is published at once and redraws', t1.user_vars.get('agent_title') == 'Second title' and boss.dirty == dirty + 1, (t1.user_vars, boss.dirty))
+t1.title = 'Claude Code'
 fw.poll(boss)
-check('title: a regenerated title replaces it, state unchanged', t1.user_vars.get('agent_title') == 'Second title' and t1.user_vars.get('agent_state') == 'working', t1.user_vars)
-check('title: a changed title redraws the tab bar', boss.dirty == dirty + 1, (boss.dirty, dirty))
-transcript('sid531', ai('Third ti'), mode='a')
-with open(os.path.join(agent_home, '.claude', 'projects', '-p-shop-api', 'sid531.jsonl'), 'a') as fh:
-    fh.write('{"type": "ai-title", "aiTitle": "Half writ')
-fw.poll(boss)
-check('title: a line still being written is not read', t1.user_vars.get('agent_title') == 'Third ti', t1.user_vars)
-with open(os.path.join(agent_home, '.claude', 'projects', '-p-shop-api', 'sid531.jsonl'), 'a') as fh:
-    fh.write('ten"}\n')
-fw.poll(boss)
-check('title: it is read once complete', t1.user_vars.get('agent_title') == 'Half written', t1.user_vars)
-transcript('sid531', ai('Fresh'), mode='w')
-fw.poll(boss)
-check('title: a transcript that shrinks is read again from the start', t1.user_vars.get('agent_title') == 'Fresh', t1.user_vars)
-
-os.remove(os.path.join(agent_home, '.claude', 'projects', '-p-shop-api', 'sid531.jsonl'))
-fw.poll(boss)
-check('title: a session with no ai-title yet has none, not its slug', 'agent_title' not in t1.user_vars and t1.user_vars.get('agent_state') == 'working', t1.user_vars)
-
-t2 = AgentWindow(32, 532)
-boss.all_windows = [t1, t2]
-write_titled_session(532, 'sid532', name='context-e1', parked='job1')
-write_titled_session(9001, 'sidjob', name='Job name', job='job1')
-transcript('sidjob', ai('Job title'))
-fw.poll(boss)
-check('title: a parked session shows its job\'s title', t2.user_vars.get('agent_title') == 'Job title', t2.user_vars)
-transcript('sid532', ai('Own title'))
-fw.poll(boss)
-check('title: its own ai-title comes before the job\'s', t2.user_vars.get('agent_title') == 'Own title', t2.user_vars)
-
-t4 = AgentWindow(34, 534)
-boss.all_windows = [t1, t4]
-write_titled_session(534, 'sid534', name='fluent modules review')
-with open(os.path.join(agent_home, '.claude', 'sessions', '534.json')) as fh:
-    named = json.load(fh)
-named['nameSource'] = 'user'
-with open(os.path.join(agent_home, '.claude', 'sessions', '534.json'), 'w') as fh:
-    json.dump(named, fh)
-transcript('sid534', ai('Generated title'))
-fw.poll(boss)
-check('title: a name you gave the session beats the generated title', t4.user_vars.get('agent_title') == 'fluent modules review', t4.user_vars)
-named['name'] = 'renamed again'
-with open(os.path.join(agent_home, '.claude', 'sessions', '534.json'), 'w') as fh:
-    json.dump(named, fh)
-fw.poll(boss)
-check('title: and follows a rename', t4.user_vars.get('agent_title') == 'renamed again', t4.user_vars)
-named['nameSource'] = 'derived'
-with open(os.path.join(agent_home, '.claude', 'sessions', '534.json'), 'w') as fh:
-    json.dump(named, fh)
-fw.poll(boss)
-check('title: a derived name is only a slug, so the generated title wins', t4.user_vars.get('agent_title') == 'Generated title', t4.user_vars)
+check('title: no title yet is no agent_title', 'agent_title' not in t1.user_vars and t1.user_vars.get('agent_state') == 'working', t1.user_vars)
 
 t3 = AgentWindow(33, 599, proc='zsh')
+t3.title = 'project-tools'
 t3.user_vars['agent_title'] = 'left by an older copy'
 boss.all_windows = [t1, t3]
 fw.poll(boss)
 check('title: a window without claude has none, and a stale one is cleared', 'agent_title' not in t3.user_vars, t3.user_vars)
-os.remove(os.path.join(agent_home, '.claude', 'sessions', '531.json'))
-fw.poll(boss)
-check('title: gone with the session', 'agent_title' not in t1.user_vars, t1.user_vars)
-check('title: closed windows are forgotten', set(fw.published_title) <= {31, 33}, fw.published_title)
 
-# agent_hint: what you last asked in a session, until it has a title
-def lp(prompt):
-    return json.dumps({'type': 'last-prompt', 'lastPrompt': prompt, 'sessionId': 'x'}) + '\n'
+t4 = AgentWindow(34, 534)
+t4.title = 'Named'
+t4.user_vars['agent_hint'] = 'left by an older copy'
+boss.all_windows = [t4]
+fw.poll(boss)
+check('hint: a left-over agent_hint is cleared', 'agent_hint' not in t4.user_vars and t4.user_vars.get('agent_title') == 'Named', t4.user_vars)
+check('title: closed windows are forgotten', set(fw.published_title) <= {34}, fw.published_title)
 
-
-h1 = AgentWindow(41, 541)
-boss = AgentBoss(h1)
-boss.active_window = h1
-write_titled_session(541, 'sid541', name='context-e1')
-transcript('sid541', user_line, lp('which service owns the invoice?'), user_line, lp('/clear'), lp('And  ADR-0011?\nTersely.'))
-fw.poll(boss)
-check('hint: the last prompt, on one line', h1.user_vars.get('agent_hint') == 'And ADR-0011? Tersely.', h1.user_vars)
-dirty = boss.dirty
-fw.poll(boss)
-check('hint: nothing is redrawn while it stays', boss.dirty == dirty, (boss.dirty, dirty))
-transcript('sid541', lp('Now the second one'), mode='a')
-fw.poll(boss)
-check('hint: a new prompt replaces it and redraws', h1.user_vars.get('agent_hint') == 'Now the second one' and boss.dirty == dirty + 1, (h1.user_vars, boss.dirty, dirty))
-transcript('sid541', lp('/clear'), lp('<command-name>/x</command-name>'), mode='a')
-fw.poll(boss)
-check('hint: commands are not prompts', h1.user_vars.get('agent_hint') == 'Now the second one', h1.user_vars)
-transcript('sid541', lp('yes'), lp('ok'), mode='a')
-fw.poll(boss)
-check('hint: a short reply is skipped for the prompt before', h1.user_vars.get('agent_hint') == 'Now the second one', h1.user_vars)
-transcript('sid541', ai('A real title'), mode='a')
-fw.poll(boss)
-check('hint: gone once the session has a title', 'agent_hint' not in h1.user_vars and h1.user_vars.get('agent_title') == 'A real title', h1.user_vars)
-
-h2 = AgentWindow(42, 542)
-boss.all_windows = [h2]
-write_titled_session(542, 'sid542', name='context-e2')
-transcript('sid542', lp('buried prompt'), *([json.dumps({'type': 'assistant', 'message': 'x' * 500}) + '\n'] * 600))
-fw.poll(boss)
-check('hint: a prompt far from the end is still found', h2.user_vars.get('agent_hint') == 'buried prompt', h2.user_vars)
-
-transcript('sid542', lp('x' * 300))
-fw.poll(boss)
-check('hint: a long prompt is cut', len(h2.user_vars.get('agent_hint', '')) == fw.HINT_LENGTH, h2.user_vars)
-
-h3 = AgentWindow(43, 543)
-boss.all_windows = [h3]
-write_titled_session(543, 'sid543', name='context-e3')
-transcript('sid543', user_line)
-fw.poll(boss)
-transcript('sid543', lp('yes'), lp('ok'))
-fw.poll(boss)
-check('hint: with only short prompts, the last of them', h3.user_vars.get('agent_hint') == 'ok', h3.user_vars)
-transcript('sid543', user_line)
-fw.poll(boss)
-check('hint: a session with no prompt has none', 'agent_hint' not in h3.user_vars, h3.user_vars)
-os.remove(os.path.join(agent_home, '.claude', 'sessions', '543.json'))
-fw.poll(boss)
-check('hint: closed windows are forgotten', set(fw.published_hint) <= {43}, fw.published_hint)
+# the notification says the tab's own name, if it has one, then the directory
+boss = AgentBoss(t4)
+fw.notify(boss, t4, 'done')
+check('notify: a named tab, then the directory', boss.notified[-1][2] == 'proj › shop-api', boss.notified)
+t4.tab_name = ''
+fw.notify(boss, t4, 'done')
+check('notify: an untitled tab just the directory', boss.notified[-1][2] == 'shop-api', boss.notified)
 
 os.environ['HOME'] = real_home
 
