@@ -11,11 +11,14 @@
 # `claude agents --json`. It lists one config dir's sessions at a time — a
 # `claude` started with CLAUDE_CONFIG_DIR=~/.claude-k (a separate work profile)
 # is only listed by a call with that set — so it is run for ~/.claude and every
-# ~/.claude-* directory, and CONFIG_DIR says which call listed the session. A
+# ~/.claude-* config dir, and CONFIG_DIR says which call listed the session. A
 # failed call, or output that isn't JSON, lists nothing.
 _claude_agents() {
   local dir
   for dir in ~/.claude(N/) ~/.claude-*(N/); do
+    # only a dir Claude Code has used: `claude agents` writes its own files into
+    # the one it is pointed at, so a ~/.claude-* backup is left alone
+    [[ -e $dir/.claude.json || -e $dir/settings.json ]] || continue
     CLAUDE_CONFIG_DIR=$dir claude agents --json 2>/dev/null </dev/null |
       jq -r --arg dir $dir '.[]? | select(.pid | type == "number") | "\(.pid)\t\(.sessionId // "")\t\($dir)"' 2>/dev/null
   done

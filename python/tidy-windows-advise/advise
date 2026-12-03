@@ -71,6 +71,12 @@ def build_rows(kitty_ls_json: list) -> list[dict]:
                 for group in tab.get("groups") or []
                 for wid in sorted(group.get("windows") or [])[1:]
             }
+            # the tab's active window's cwd: for an untitled tab, the project it goes
+            # by. That window may be the picker overlay (left out below), which was
+            # launched with --cwd=current, so its cwd is still its parent's.
+            active = next((w for w in tab.get("windows", []) if w.get("is_active")), None)
+            active_fg = (active or {}).get("foreground_processes") or [{}]
+            tab_active_cwd = active_fg[0].get("cwd") or (active or {}).get("cwd")
             for window in tab.get("windows", []):
                 if window.get("is_self"):
                     continue
@@ -104,6 +110,7 @@ def build_rows(kitty_ls_json: list) -> list[dict]:
                         # gave it); kitty gives an untitled tab its active window's title
                         "tab_title_overridden": tab.get("title_overridden", True),
                         "is_active": bool(window.get("is_active")),
+                        "tab_active_cwd": tab_active_cwd,
                         # last foreground process is the front-most running command
                         # (e.g. `claude`) - the agent vars only count for a claude window.
                         "pid": fg[-1].get("pid"),
@@ -281,11 +288,16 @@ def tab_name(title: str) -> str:
 def tab_label(members: list[dict]) -> str:
     """A tab's name for matching against projects. A tab with a title of its own goes by
     it; an untitled one shows its active window's title - for a claude window, the
-    conversation - so it goes by the project its active window (else its first) is in."""
+    conversation - so it goes by the project its active window is in (for the picker
+    overlay, which isn't a row, the window sharing its cwd; else the tab's first)."""
     first = members[0]
     if first.get("tab_title_overridden", True):
         return tab_name(first.get("tab_title") or "")
-    active = next((w for w in members if w.get("is_active")), first)
+    active = next((w for w in members if w.get("is_active")), None)
+    if active is None:
+        # the active window isn't a row (the picker overlay): the one sharing its cwd
+        cwd = first.get("tab_active_cwd")
+        active = next((w for w in members if cwd and w.get("cwd") == cwd), first)
     return project_label(active)
 
 

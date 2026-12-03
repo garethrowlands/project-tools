@@ -19,6 +19,8 @@ bad() { print -r "FAIL $1"; fail=1 }
 is()  { [[ $2 == "$3" ]] && ok $1 || bad "$1: got ${(q+)2}, want ${(q+)3}" }
 
 mkdir -p $T/bin $T/home/.claude $T/home/.claude-k
+# what makes a directory a config dir: Claude Code's own files in it
+touch $T/home/.claude/.claude.json $T/home/.claude-k/settings.json
 print -r -- '#!/bin/zsh
 print -r -- "$*" >> '$T'/kitty.calls
 if [[ "$*" == "@ ls --match state:overlay_parent" ]]; then
@@ -37,6 +39,7 @@ chmod +x $T/bin/ps
 # claude: `agents --json` prints the canned listing for $CLAUDE_CONFIG_DIR, if any
 mkdir -p $T/agents
 print -r -- '#!/bin/zsh
+print -r -- "$CLAUDE_CONFIG_DIR" >> '$T'/claude.calls
 [[ "$1 $2" == "agents --json" ]] && [[ -f '$T'/agents/${CLAUDE_CONFIG_DIR:t}.json ]] && cat '$T'/agents/${CLAUDE_CONFIG_DIR:t}.json
 return 0' >| $T/bin/claude
 chmod +x $T/bin/claude
@@ -270,7 +273,7 @@ agent 104 sid-104 idle
 agent 106 sid-106 idle .claude-k
 # a background job has no pid, and is no window's
 print -r -- '[{"pid": null, "kind": "background", "sessionId": "sid-job", "status": "busy"}]' >| $T/agents/.claude-demo.json
-mkdir -p $T/home/.claude-demo
+mkdir -p $T/home/.claude-demo && touch $T/home/.claude-demo/.claude.json
 SAVED="new_tab proj
 layout tall
 cd /p/b
@@ -298,6 +301,16 @@ is 'save-session: run from a shell, it is kept'  "$(grep -c '"id": 3' $T/s/shell
 : >| $T/saved.session
 is 'save-session: nothing saved, old file kept'  "$(save_session $T/s/out.session 2>&1; grep -c resume $T/s/out.session)" "kitty saved no session
 2"
+# a ~/.claude-* directory without Claude Code's files (a backup, say) is not a
+# config dir: `claude agents` would write its own files into it
+mkdir -p $T/home/.claude-old
+print -r -- '[{"pid": 777, "sessionId": "sid-old", "status": "idle"}]' >| $T/agents/.claude-old.json
+: >| $T/claude.calls
+out=$(HOME=$T/home PATH=$T/bin:$PATH zsh -fc "source $ROOT/zsh/functions/claude-session.zsh; _claude_agents")
+is '_claude_agents: a dir that is no config dir is not asked' "$(grep -c claude-old $T/claude.calls)" 0
+is '_claude_agents: nor listed' "$(print -r -- $out | grep -c 777)" 0
+is '_claude_agents: the config dirs are' "$(sed 's:.*/::' $T/claude.calls | paste -sd' ' -)" '.claude .claude-demo .claude-k'
+
 
 # save-session --auto: quiet, locked, keeps the old file as .prev, and leaves
 # an unchanged file alone

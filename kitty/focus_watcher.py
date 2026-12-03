@@ -45,6 +45,7 @@ files or transcripts.
 import json
 import os
 import shutil
+import signal
 import subprocess
 import time
 from glob import escape as glob_escape
@@ -94,16 +95,32 @@ agents: dict[int, dict[str, str]] = {}
 agents_batch: list[tuple[str, Any, Any]] = []
 # pid -> (status, when the watcher saw it change to that; 0 if never seen changing)
 status_seen: dict[int, tuple[str, float]] = {}
+# when the run under way (or the last one) was started
+agents_started_at = 0.0
+# a run is started at most this often, and only while some window needs it: each
+# `claude agents --json` is a Bun process, ~0.1s of CPU
+AGENTS_INTERVAL = 6.0
+# a run still going after this long is killed, and what did finish is taken
+AGENTS_TIMEOUT = 10.0
+# kitty/tab_bar.py, loaded for its project_label (see project_label below)
+tab_bar_module: Any = None
+
+
+def is_config_dir(path: str) -> bool:
+    """Whether Claude Code has used `path` as a config dir: `claude agents` writes
+    its own files into the directory it is pointed at, so a ~/.claude-* that
+    isn't one (a backup, say) is left alone."""
+    return any(os.path.exists(os.path.join(path, name)) for name in ('.claude.json', 'settings.json'))
 
 
 def config_dirs() -> list[str]:
-    """~/.claude and every ~/.claude-* directory: `claude agents --json` lists
+    """~/.claude and every ~/.claude-* config dir: `claude agents --json` lists
     one config dir's sessions, so a `claude` started with CLAUDE_CONFIG_DIR set
     (a separate work profile) is only listed by a run with that set."""
     home = os.path.expanduser('~')
     default = os.path.join(home, '.claude')
-    others = sorted(p for p in glob(os.path.join(glob_escape(home), '.claude-*')) if os.path.isdir(p))
-    return ([default] if os.path.isdir(default) else []) + others
+    others = sorted(glob(os.path.join(glob_escape(home), '.claude-*')))
+    return [p for p in [default] + others if os.path.isdir(p) and is_config_dir(p)]
 
 
 def parse_agents(text: str, config_dir: str) -> dict[int, dict[str, str]]:
@@ -125,7 +142,9 @@ def parse_agents(text: str, config_dir: str) -> dict[int, dict[str, str]]:
 
 
 def start_agents_batch() -> None:
+    global agents_started_at
     import tempfile
+    agents_started_at = time.time()
     for config_dir in config_dirs():
         out = tempfile.TemporaryFile()
         try:
@@ -139,10 +158,19 @@ def start_agents_batch() -> None:
 
 def finish_agents_batch(wait: bool) -> bool:
     """Takes the run's listings as the new snapshot once every process has
-    exited (waiting for them if `wait`); False if they are still running."""
+    exited (waiting for them if `wait`); False if they are still running. One
+    still running after AGENTS_TIMEOUT is killed, and lists nothing."""
     global agents
     if not wait and any(proc.poll() is None for _, proc, _ in agents_batch):
-        return False
+        if time.time() - agents_started_at < AGENTS_TIMEOUT:
+            return False
+        for _, proc, _ in agents_batch:
+            if proc.poll() is None:
+                try:
+                    # its own session (start_new_session): the whole group, children too
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    proc.kill()
     found: dict[int, dict[str, str]] = {}
     for config_dir, proc, out in agents_batch:
         try:
@@ -158,17 +186,19 @@ def finish_agents_batch(wait: bool) -> bool:
     return True
 
 
-def refresh_agents(wait: bool = False) -> None:
+def refresh_agents(wait: bool = False, wanted: bool = True) -> None:
     """Keeps `agents` up to date without kitty waiting on `claude`: a call starts
-    a run of `claude agents --json` for each config dir, and a later call, once
-    they have all exited, takes their listings as the new snapshot. With `wait`,
-    any run under way is finished and a fresh one is run to the end."""
+    a run of `claude agents --json` for each config dir (if `wanted`, and none
+    started in the last AGENTS_INTERVAL), and a later call, once they have all
+    exited, takes their listings as the new snapshot. With `wait`, any run under
+    way is finished and a fresh one is run to the end."""
     if agents_batch and not finish_agents_batch(wait):
         return
-    if wait or not agents_batch:
+    if wait:
         start_agents_batch()
-        if wait:
-            finish_agents_batch(True)
+        finish_agents_batch(True)
+    elif wanted and time.time() - agents_started_at >= AGENTS_INTERVAL:
+        start_agents_batch()
 
 
 def status_since(pid: int, status: str, now: float) -> float:
@@ -262,6 +292,19 @@ def session_status(window: Any) -> str:
     return ''
 
 
+def needs_agents(window: Any) -> bool:
+    """Whether the window's state needs `claude agents --json`: it runs `claude`,
+    and its own records (OSC 7501) either say nothing or say working (which the
+    listing may demote to background)."""
+    try:
+        if not any(os.path.basename((p['cmdline'] or [''])[0].lstrip('-')) == 'claude'
+                   for p in window.child.foreground_processes):
+            return False
+    except Exception:
+        return False
+    return status_state(status_records(window)) in ('', 'working')
+
+
 def window_state(window: Any, looked_at: bool) -> str:
     state = status_state(status_records(window))
     if state == 'working' and session_status(window) in ('idle', 'shell'):
@@ -285,11 +328,35 @@ def is_looked_at(boss: Any, window: Any) -> bool:
     return boss.active_window is window and window.os_window_id == current_focused_os_window_id()
 
 
+def project_label(cwd: str) -> str:
+    """The project `cwd` is in, by kitty/tab_bar.py's rule (loaded from beside
+    this file's real path), else the directory's name."""
+    global tab_bar_module
+    try:
+        if tab_bar_module is None:
+            import importlib.util
+            path = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'tab_bar.py')
+            spec = importlib.util.spec_from_file_location('project_tools_tab_bar', path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            tab_bar_module = module
+        return tab_bar_module.project_label(cwd)
+    except Exception:
+        return os.path.basename(cwd.rstrip('/'))
+
+
 def notify(boss: Any, window: Any, state: str) -> None:
     tab = window.tabref()
-    # the tab's own name, not its title: an untitled tab shows a window's
-    # title, which for a claude window is the conversation, not the place
-    where = [(tab.name or '') if tab else '', os.path.basename(window.cwd_of_child or '')]
+    # the tab's own name, not its title: an untitled tab shows a window's title,
+    # which for a claude window is the conversation, not the place; so, as on
+    # the tab bar, it goes by its active window's project
+    name = (tab.name or '') if tab else ''
+    if tab and not name:
+        active = getattr(tab, 'active_window', None) or window
+        name = project_label(str(getattr(active, 'cwd_of_child', '') or ''))
+    where = [name, os.path.basename(window.cwd_of_child or '')]
+    if where[0] == where[1]:
+        where = where[1:]  # a project's own directory: said once
     manager = boss.notification_manager
     cmd = manager.create_notification_cmd()
     cmd.title = NOTIFY[state]
@@ -303,7 +370,12 @@ def refresh(boss: Any, window: Any, looked_at: bool) -> None:
     """Publishes the window's agent state and its session's title if either has
     changed, and clears an `agent_hint` left by an older copy of this watcher."""
     state = window_state(window, looked_at)
-    title = clean_title(str(getattr(window, 'title', '') or '')) if claude_pid(window) else ''
+    # child_title is the title the program set; window.title puts a title set
+    # from outside (`kitty @ set-window-title`, say from a shell hook) ahead of it
+    raw = getattr(window, 'child_title', None)
+    if raw is None:
+        raw = getattr(window, 'title', '')
+    title = clean_title(str(raw or '')) if claude_pid(window) else ''
     state_changed = state != published.get(window.id, '')
     # None for a window not seen before, so its title is checked even if it is '':
     # a var left by an older copy of this watcher may still be there
@@ -348,8 +420,8 @@ def refresh_program(boss: Any, window: Any) -> None:
 
 
 def poll(boss: Any) -> None:
-    refresh_agents()
     windows = list(boss.all_windows)
+    refresh_agents(wanted=any(needs_agents(window) for window in windows))
     for window in windows:
         try:
             refresh(boss, window, is_looked_at(boss, window))

@@ -93,7 +93,7 @@ The watcher also logs every focus change of a window (`focus: window N os_window
 
 With kitty 0.50 and Claude Code 2.1.295 or later the watcher takes an agent's state straight from its Program Status Protocol records (`window.program_status`), and falls back to `claude agents --json` (run for `~/.claude` and each `~/.claude-*`) for windows without one. Nothing to configure; the protocol is negotiated by Claude Code at startup.
 
-A claude window's name (`agent_title`) is the title Claude Code sets on its window, so nothing may lock that title: `~/.zshrc`'s `set_kitty_title` must call `kitty @ set-window-title --temporary` (a plain `set-window-title` overrides every later title a program sets), and run at each prompt so the shell's own title comes back after `claude` exits.
+A claude window's name (`agent_title`) is the title Claude Code sets on its window, which the watcher reads as kitty's `child_title`, so a `set_kitty_title` hook in `~/.zshrc` doesn't hide it. If you also want kitty's own window title (and an untitled tab's, before `tab_bar.py` names it for its project) to follow Claude, call `kitty @ set-window-title --temporary`: without `--temporary` the hook's title overrides every later title a program sets.
 
 ## kitty link handling (`kitty/`)
 

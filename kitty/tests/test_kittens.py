@@ -468,6 +468,9 @@ fake_agents = os.path.join(agent_home, 'fake-agents')
 os.makedirs(fake_agents)
 for config in ('.claude', '.claude-k'):
     os.makedirs(os.path.join(agent_home, config))
+    open(os.path.join(agent_home, config, '.claude.json'), 'w').close()
+# a ~/.claude-* directory without Claude Code's files (a backup, say) is not a config dir
+os.makedirs(os.path.join(agent_home, '.claude-old'))
 fake_claude = os.path.join(agent_home, 'claude')
 with open(fake_claude, 'w') as fh:
     fh.write(f'#!/bin/sh\n[ -n "$FAKE_CLAUDE_SLEEP" ] && sleep "$FAKE_CLAUDE_SLEEP"\n'
@@ -499,7 +502,7 @@ check('parse_agents skips null pids', fw.parse_agents('[{"pid":null,"status":"bu
       == {5: {'status': 'idle', 'session_id': 's', 'config_dir': '/c'}}, fw.parse_agents('[{"pid":null},{"pid":5,"status":"idle","sessionId":"s"}]', '/c'))
 check('parse_agents: not JSON is nothing', fw.parse_agents('oops', '/c') == {})
 check('parse_agents: not a list is nothing', fw.parse_agents('{"pid": 5}', '/c') == {})
-check('config_dirs: ~/.claude then each ~/.claude-*', fw.config_dirs() == [os.path.join(agent_home, '.claude'), os.path.join(agent_home, '.claude-k')], fw.config_dirs())
+check('config_dirs: ~/.claude then each ~/.claude-* holding Claude Code\'s files', fw.config_dirs() == [os.path.join(agent_home, '.claude'), os.path.join(agent_home, '.claude-k')], fw.config_dirs())
 check('status_since: first sight is 0', fw.status_since(900, 'idle', 5000.0) == 0.0)
 check('status_since: unchanged keeps it', fw.status_since(900, 'idle', 6000.0) == 0.0)
 check('status_since: a change is now', fw.status_since(900, 'busy', 7000.0) == 7000.0)
@@ -555,6 +558,17 @@ os.remove(os.path.join(fake_agents, '.claude-k.json'))
 boss.all_windows = [b]
 fw.poll(boss)
 check('poll forgets closed windows', set(fw.published) == {2}, fw.published)
+
+
+# an untitled tab is named for its project in the notification, as on the tab bar
+proj_repo = os.path.join(agent_home, 'repos', 'shop')
+os.makedirs(os.path.join(proj_repo, 'src'))
+subprocess.run(['git', 'init', '-q', proj_repo], check=True)
+untitled = AgentWindow(91, 991, cwd=os.path.join(proj_repo, 'src'))
+untitled.tab_name = ''
+untitled_boss = AgentBoss(untitled)
+fw.notify(untitled_boss, untitled, 'done')
+check('notify: an untitled tab is named for its project', untitled_boss.notified[-1][2] == 'shop › src', untitled_boss.notified)
 
 
 # focus_watcher.py: the Program Status Protocol (OSC 7501) records come first
@@ -683,6 +697,7 @@ check('a session seen finishing since you looked is done', fw.window_state(fresh
 os.environ['FAKE_CLAUDE_SLEEP'] = '0.3'
 write_session(agent_home, 761, 'busy')
 before = dict(fw.agents)
+fw.agents_started_at = 0.0
 started = time.time()
 listed['.claude'].pop(761)
 for config, entries in listed.items():
@@ -696,6 +711,52 @@ time.sleep(0.5)
 fw.refresh_agents()
 check('refresh_agents: a later call takes the finished listing', 761 not in fw.agents, fw.agents.keys())
 del os.environ['FAKE_CLAUDE_SLEEP']
+
+# a `claude agents` that never exits is killed, not waited on for ever
+fw.refresh_agents(wait=True)  # nothing left running from the test above
+os.environ['FAKE_CLAUDE_SLEEP'] = '30'
+timeout = fw.AGENTS_TIMEOUT if hasattr(fw, 'AGENTS_TIMEOUT') else None
+fw.AGENTS_TIMEOUT = 0.2
+fw.agents_started_at = 0.0
+fw.refresh_agents()
+hung = [proc for _, proc, _ in fw.agents_batch]
+time.sleep(0.4)
+started = time.time()
+fw.refresh_agents()
+check('refresh_agents: a hung run is killed after AGENTS_TIMEOUT', hung and all(proc.poll() is not None for proc in hung) and time.time() - started < 0.5,
+      [proc.poll() for proc in hung])
+check('refresh_agents: and the snapshot moves on', not any(proc in [p for _, p, _ in fw.agents_batch] for proc in hung))
+for _, proc, out in fw.agents_batch:
+    proc.kill(); proc.wait(); out.close()
+fw.agents_batch.clear()
+del os.environ['FAKE_CLAUDE_SLEEP']
+if timeout is not None:
+    fw.AGENTS_TIMEOUT = timeout
+
+# `claude agents` is run only when a window needs it, and not on every poll
+starts = []
+real_start = fw.start_agents_batch
+fw.start_agents_batch = lambda: (starts.append(1), real_start())
+shell_only = AgentBoss(AgentWindow(81, 881, proc='zsh'))
+fw.agents_started_at = 0.0
+fw.poll(shell_only)
+check('agents: no claude window, no claude agents run', starts == [], starts)
+reporting = AgentWindow(82, 882)
+reporting.program_status = Status()
+reporting.program_status.records = [rec('done')]
+fw.poll(AgentBoss(reporting))
+check('agents: a claude window that reports its own state needs no run', starts == [], starts)
+fallback = AgentWindow(83, 883)
+fw.poll(AgentBoss(fallback))
+check('agents: a claude window without records starts a run', starts == [1], starts)
+fw.refresh_agents(wait=True)
+fw.start_agents_batch = real_start
+starts.clear()
+fw.start_agents_batch = lambda: (starts.append(1), real_start())
+fw.poll(AgentBoss(fallback))
+fw.poll(AgentBoss(fallback))
+check('agents: not again within AGENTS_INTERVAL', starts == [], starts)
+fw.start_agents_batch = real_start
 
 # no claude to run (kitty started from the Dock has launchd's PATH): nothing known, no error
 real_claude = fw.CLAUDE
@@ -745,6 +806,14 @@ t1.title = 'Claude Code'
 fw.poll(boss)
 check('title: no title yet is no agent_title', 'agent_title' not in t1.user_vars and t1.user_vars.get('agent_state') == 'working', t1.user_vars)
 
+# a title set from outside (a shell hook's `kitty @ set-window-title`) overrides
+# window.title, but not the one Claude Code sets, kitty's child_title
+t1.title = 'project-tools'
+t1.child_title = '✳ Conversation title'
+fw.poll(boss)
+check('title: Claude\'s own title (child_title) wins over an override', t1.user_vars.get('agent_title') == 'Conversation title', t1.user_vars)
+del t1.child_title
+
 t3 = AgentWindow(33, 599, proc='zsh')
 t3.title = 'project-tools'
 t3.user_vars['agent_title'] = 'left by an older copy'
@@ -766,7 +835,7 @@ fw.notify(boss, t4, 'done')
 check('notify: a named tab, then the directory', boss.notified[-1][2] == 'proj › shop-api', boss.notified)
 t4.tab_name = ''
 fw.notify(boss, t4, 'done')
-check('notify: an untitled tab just the directory', boss.notified[-1][2] == 'shop-api', boss.notified)
+check('notify: an untitled tab in its project\'s own directory names it once', boss.notified[-1][2] == 'shop-api', boss.notified)
 
 os.environ['HOME'] = real_home
 

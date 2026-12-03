@@ -705,8 +705,9 @@ grep -qx "launch --hold --var demo=deck 'echo' 'the deck'" $S/session.kitty && o
 grep -q 'demo=web-shell' $S/session.kitty && bad 'the slides share their tab with a shell' || ok 'the slides have their tab to themselves'
 is 'docs has two idle shells, nothing running' "$(grep -A4 '^new_tab docs' $S/session.kitty | grep '^launch' | paste -sd, -)" \
   'launch --var demo=docs-a,launch --var demo=docs-b'
-grep -qx 'launch --var demo=shop-claude claude --resume sid-shop' $S/session.kitty && ok 'shop-api tab resumes its session' || bad 'no shop-api claude line'
-grep -qx 'launch --var demo=infra-claude claude --resume sid-infra' $S/session.kitty && ok 'infra tab resumes its session' || bad 'no infra claude line'
+# --name: the title Claude Code gives the window, which the tab bar and the pickers show
+grep -qx "launch --var demo=shop-claude claude --resume sid-shop --name 'Add rate limiting to orders endpoint'" $S/session.kitty && ok 'shop-api tab resumes its session, named' || bad "shop-api claude line: $(grep demo=shop-claude $S/session.kitty)"
+grep -qx "launch --var demo=infra-claude claude --resume sid-infra --name 'Move Terraform state to S3'" $S/session.kitty && ok 'infra tab resumes its session, named' || bad "infra claude line: $(grep demo=infra-claude $S/session.kitty)"
 is 'session tabs' "$(sed -n 's/^new_tab //p' $S/session.kitty | paste -sd' ' -)" 'slides shop-api infra docs scratch'
 # the deck starts outside every project, so nothing labels it as one
 is 'the slides start in the world, not a project' "$(grep -A2 '^new_tab slides' $S/session.kitty | tail -1)" "cd $W"
@@ -727,10 +728,7 @@ is 'shop-api folder is trusted' "$(jq -r --arg p $W/shop-api '.projects[$p].hasT
 is 'infra folder is trusted' "$(jq -r --arg p $W/infra '.projects[$p].hasTrustDialogAccepted' $CD/.claude.json)" true
 is 'the rest of .claude.json is kept' "$(jq -c '[.keep, .projects["/elsewhere"].hasTrustDialogAccepted]' $CD/.claude.json)" '[1,false]'
 title() { jq -r 'select(.type == "ai-title") | .aiTitle' $CD/projects/-x/$1.jsonl }
-is 'shop-api transcript gets its title' "$(title sid-shop)" 'Add rate limiting to orders endpoint'
-is 'infra transcript gets its title' "$(title sid-infra)" 'Move Terraform state to S3'
-bw $W $S -- echo 'the deck' >/dev/null 2>&1
-is 'a second run adds no second title' "$(title sid-shop | wc -l | tr -d ' ')" 1
+is 'the transcripts are left alone (no ai-title written)' "$(title sid-shop)$(title sid-infra)" ''
 # the user's own .zshenv exports PROJECT_ROOTS unconditionally; the zdotdir wins
 mkdir -p $T/home3; print -r -- 'export PROJECT_ROOTS=/wrong' >| $T/home3/.zshenv
 is 'zdotdir overrides PROJECT_ROOTS' "$(env -i HOME=$T/home3 ZDOTDIR=$S/zdotdir /bin/zsh -c 'print -r -- $PROJECT_ROOTS')" $W

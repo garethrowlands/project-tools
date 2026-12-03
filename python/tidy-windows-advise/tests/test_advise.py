@@ -332,6 +332,14 @@ def test_build_rows_reads_agent_state_tab_title_overridden_and_is_active():
     assert "agent_hint" not in row
 
 
+def test_build_rows_carries_the_tabs_active_cwd_even_when_that_is_the_overlay():
+    module = load_module()
+    overlay = {**make_window(9, "/p/a", is_self=True), "is_active": True}
+    ls = make_kitty_ls({7: [make_window(1, "/p/foo"), make_window(2, "/p/a"), overlay]})
+    rows = module.build_rows(ls)
+    assert [r["tab_active_cwd"] for r in rows] == ["/p/a", "/p/a"]
+
+
 def test_build_windows_payload_title_is_the_agent_title_var():
     module = load_module()
     row = {"id": 1, "tab_id": 1, "cwd": "/p/a", "is_focused": False, "last_focused_at": 0.0, "pid": 42, "proc": "claude"}
@@ -448,6 +456,15 @@ def test_plan_moves_untitled_tab_is_named_for_its_active_windows_project():
     # kitty shows an untitled tab's active window's title: for a claude window, the conversation
     windows = [_w(1, 1, "/p/a", tab_title="Fix tabs", overridden=False, active=True), _w(2, 2, "/p/a"), _w(3, 2, "/p/a")]
     assert module.plan_moves(windows) == {2: 1, 3: 1}
+
+
+def test_plan_moves_untitled_tab_with_the_picker_overlay_active_goes_by_its_parent():
+    module = load_module()
+    # the overlay (left out of the rows) is the tab's active window; it was launched
+    # with --cwd=current, so the tab's active cwd is its parent's: /p/a, not the first window's
+    foo, a, a2 = ({**_w(i, 1, cwd, tab_title="Fix tabs", overridden=False), "tab_active_cwd": "/p/a"}
+                  for i, cwd in ((1, "/p/foo"), (2, "/p/a"), (3, "/p/a")))
+    assert module.tab_label([foo, a, a2]) == "a"
 
 
 def test_plan_moves_stray_window_in_other_projects_tab_goes_to_a_new_tab():

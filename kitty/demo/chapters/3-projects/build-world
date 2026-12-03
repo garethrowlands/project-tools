@@ -7,7 +7,8 @@
 # STATE (play's $DEMO_STATE) gets the zoxide db, zdotdir/ and session.kitty,
 # whose deck window runs DECK-CMD. Unless --no-claude, the two Claude Code
 # sessions named in $CLAUDE_DEMO_DIR/kitty-demo-sessions (setup-claude
-# writes it) get their fixed ai-title. WORLD is only ever replaced if it is
+# writes it) are resumed with their fixed names (`claude --name`, the title
+# Claude Code gives the window, which the tab bar and the pickers show). WORLD is only ever replaced if it is
 # absent or carries the .kitty-demo-world marker.
 
 setopt err_exit pipe_fail
@@ -128,10 +129,10 @@ done
   print -r -- "launch --hold --var demo=deck ${(j: :)${(qq)@}}"
   print -r -- 'focus'
   print -r -- 'new_tab shop-api'; print -r -- 'layout tall'; print -r -- "cd $world/shop-api"
-  print -r -- "launch --var demo=shop-claude claude --resume ${SID[shop-api]:-none}"
+  print -r -- "launch --var demo=shop-claude claude --resume ${SID[shop-api]:-none} --name ${(qq)TITLES[shop-api]}"
   print -r -- 'launch --var demo=shop-shell'
   print -r -- 'new_tab infra'; print -r -- 'layout tall'; print -r -- "cd $world/infra"
-  print -r -- "launch --var demo=infra-claude claude --resume ${SID[infra]:-none}"
+  print -r -- "launch --var demo=infra-claude claude --resume ${SID[infra]:-none} --name ${(qq)TITLES[infra]}"
   print -r -- 'new_tab docs'; print -r -- 'layout tall'; print -r -- "cd $world/docs"
   print -r -- 'launch --var demo=docs-a'
   print -r -- 'launch --var demo=docs-b'
@@ -140,21 +141,13 @@ done
   print -r -- 'focus_tab 0'
 } >| $state/session.kitty
 
-# the fixed titles, appended once: bin/window-list shows the last ai-title
+# claude -p never asks whether to trust a folder, but the panes' interactive
+# --resume would, on camera: accept it for the two Claude projects
 if (( claude )); then
-  # claude -p never asks whether to trust a folder, but the panes' interactive
-  # --resume would, on camera: accept it for the two Claude projects
   cfg=$claude_dir/.claude.json
   if [[ -r $cfg ]]; then
     jq --arg a $world/shop-api --arg b $world/infra \
       '.projects[$a].hasTrustDialogAccepted = true | .projects[$b].hasTrustDialogAccepted = true' $cfg >| $cfg.tmp
     mv -f $cfg.tmp $cfg
   fi
-  for p in ${(k)TITLES}; do
-    t=$(find $claude_dir/projects -mindepth 2 -maxdepth 2 -name "$SID[$p].jsonl" -print -quit 2>/dev/null)
-    [[ -n $t ]] || fail "no transcript for $p's session $SID[$p] under $claude_dir/projects"
-    last=$(jq -r 'select(.type == "ai-title") | .aiTitle' $t | tail -1)
-    [[ $last == $TITLES[$p] ]] \
-      || jq -cn --arg t $TITLES[$p] --arg s $SID[$p] '{type: "ai-title", aiTitle: $t, sessionId: $s}' >> $t
-  done
 fi
