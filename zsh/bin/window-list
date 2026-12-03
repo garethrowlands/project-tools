@@ -8,7 +8,7 @@
 closed_entries=$1
 order_file=$2
 
-# Title and agent-state lookups for windows running `claude`
+# Title lookups and state markers for windows running `claude`
 source "${0:A:h}/../functions/claude-session.zsh"
 
 # A window's row leads with what it is running — a `claude` window's

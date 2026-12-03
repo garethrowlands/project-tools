@@ -13,7 +13,7 @@
 #   - its newest commit's full message
 #   - its commits that aren't on the default branch, and their diffstat
 
-# Title and agent-state lookups for windows running `claude`
+# Title lookups and state markers for windows running `claude`
 source "${0:A:h}/../functions/claude-session.zsh"
 
 worktree=$1 branch=$2
