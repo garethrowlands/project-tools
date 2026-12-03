@@ -76,6 +76,10 @@ kitty @ action save_as_session --save-only $tmp/saved
 local claude_children
 claude_children=$(ps -axo ppid=,pid=,args= 2>/dev/null | awk '{ n = split($3, p, "/"); sub(/^-/, "", p[n]); if (p[n] == "claude") print $1, $2 }')
 
+# `PID<TAB>SESSION_ID<TAB>CONFIG_DIR` of every live Claude session
+local claude_agents
+claude_agents=$(_claude_agents)
+
 # One `ID<TAB>JSON` line per window running claude: the JSON that replaces its
 # `{"id": ID}`. A session is only found again under its own config dir, and a
 # second profile needs more than CLAUDE_CONFIG_DIR (its own endpoint and
@@ -86,14 +90,15 @@ printf '%s' "$kitty_ls" | jq -r '
   ((.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last) == "claude") as $fg |
   "\(.id) \(if $fg then .foreground_processes[-1].pid else "-" end) \(.pid // 0)"
 ' | while read -r id pid shell_pid; do
-  local session_file session_id cmd
+  local agent session_id config_dir cmd
   [[ $pid == - ]] && pid=$(print -r -- "$claude_children" | awk -v p=$shell_pid '$1 == p { print $2; exit }')
-  session_file=$(_claude_session_file "$pid")
-  [[ -z "$session_file" ]] && continue
-  session_id=$(jq -r '.sessionId // empty' "$session_file" 2>/dev/null)
+  [[ -z "$pid" ]] && continue
+  agent=$(print -r -- "$claude_agents" | awk -F'\t' -v p=$pid '$1 == p { print; exit }')
+  [[ -z "$agent" ]] && continue
+  IFS=$'\t' read -r _ session_id config_dir <<< "$agent"
   # the command is run by a shell, and sits inside a single-quoted word
   [[ "$session_id" =~ '^[A-Za-z0-9-]+$' ]] || continue
-  cmd=${${session_file:h:h:t}#.}
+  cmd=${${config_dir:t}#.}
   cmd=${cmd//-/}
   [[ "$cmd" =~ '^[A-Za-z0-9_]+$' ]] || continue
   # kitty's shell integration evals this with aliases off; the inner eval is

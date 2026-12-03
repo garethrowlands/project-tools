@@ -34,6 +34,20 @@ print -r -- '#!/bin/zsh
 [[ -s '$T'/ps.out ]] && cat '$T'/ps.out
 return 0' >| $T/bin/ps
 chmod +x $T/bin/ps
+# claude: `agents --json` prints the canned listing for $CLAUDE_CONFIG_DIR, if any
+mkdir -p $T/agents
+print -r -- '#!/bin/zsh
+[[ "$1 $2" == "agents --json" ]] && [[ -f '$T'/agents/${CLAUDE_CONFIG_DIR:t}.json ]] && cat '$T'/agents/${CLAUDE_CONFIG_DIR:t}.json
+return 0' >| $T/bin/claude
+chmod +x $T/bin/claude
+
+# agent PID SESSION_ID STATUS [CONFIG_DIR] — adds a live session to that config
+# dir's `claude agents --json` listing
+agent() {
+  local f=$T/agents/${4:-.claude}.json
+  [[ -s $f ]] || print -r -- '[]' >| $f
+  jq --argjson pid $1 --arg sid $2 --arg s $3 '. + [{pid: $pid, cwd: "/p", kind: "interactive", sessionId: $sid, name: "slug-\($pid)", status: $s, startedAt: 0}]' $f >| $f.tmp && mv $f.tmp $f
+}
 
 # session PID STATUS SINCE_SECONDS [CONFIG_DIR] [EXTRA_JSON]
 session() {
@@ -277,8 +291,14 @@ is 'no overlay: current is the active window'    "$(next_agent)" '@ focus-window
 # claude under another config dir.
 save_session() { HOME=$T/home PATH=$T/bin:$PATH KITTY_WINDOW_ID=${2:-5} zsh -f $ROOT/zsh/bin/save-session $1 }
 windows 2 2:claude:b: 3:zsh:c: 6:claude:f:
-rm $T/home/.claude/sessions/106.json
-session 106 idle 2000 .claude-k
+# sessions are found with `claude agents --json`, not session files
+rm -f $T/home/.claude*/sessions/*.json
+agent 102 sid-102 busy
+agent 104 sid-104 idle
+agent 106 sid-106 idle .claude-k
+# a background job has no pid, and is no window's
+print -r -- '[{"pid": null, "kind": "background", "sessionId": "sid-job", "status": "busy"}]' >| $T/agents/.claude-demo.json
+mkdir -p $T/home/.claude-demo
 SAVED="new_tab proj
 layout tall
 cd /p/b
@@ -297,6 +317,10 @@ focus
 launch 'kitty-unserialize-data={\"id\": 3}' --cwd=/p/c
 launch 'kitty-unserialize-data={\"id\":6,\"cmd_at_shell_startup\":\"setopt aliases; eval \\\"claudek --resume sid-106 <\$TTY >\$TTY 2>&1\\\"\"}' --cwd=/p/f"
 is 'save-session: default file'                  "$(save_session)" "saved 3 windows, 2 Claude sessions, 0 other commands to $T/home/.config/kitty/sessions/restore.kitty-session"
+cp $T/agents/.claude-k.json $T/agents.keep
+print -r -- 'not json' >| $T/agents/.claude-k.json
+is 'save-session: bad JSON from one config dir is ignored' "$(save_session $T/s/bad.session)" "saved 3 windows, 1 Claude sessions, 0 other commands to $T/s/bad.session"
+mv $T/agents.keep $T/agents/.claude-k.json
 save_session $T/s/shell.session 3 >/dev/null
 is 'save-session: run from a shell, it is kept'  "$(grep -c '"id": 3' $T/s/shell.session)" 1
 : >| $T/saved.session
