@@ -62,6 +62,11 @@ def test_current_name_is_sent():
     ("", None),
     ("\n \n", None),
     ('""', None),
+    ("Here is a name:\nFix tab bar", "Fix tab bar"),
+    ("**Fixing Tab Bar**", "Fixing Tab Bar"),
+    ("`Kitty watcher`  .", "Kitty watcher"),
+    ("Tab\x1b[31m bar\x07 fix", "Tab[31m bar fix"),
+    ("Name:", None),
 ])
 def test_clean_name(raw, want):
     assert clean_name(raw) == want

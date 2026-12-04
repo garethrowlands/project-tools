@@ -60,11 +60,20 @@ def build_body(current: str | None, prompt: str) -> dict:
     return {"max_tokens": 30, "messages": [{"role": "user", "content": text}]}
 
 
+_WRAPPING = " \t\"'`*_."
+
+
 def clean_name(text: str) -> str | None:
-    """The model's reply as a one-line name, or None if there is none."""
+    """The model's reply as a one-line name, or None if there is none.
+
+    Control characters are dropped (the name ends up in the terminal title),
+    quotes, markdown emphasis and a trailing full stop are stripped, and a
+    preamble line such as "Here is a name:" is skipped.
+    """
     for line in text.splitlines():
-        name = line.strip().strip("\"'`").strip().rstrip(".").strip()
-        if name:
+        line = "".join(c for c in line if c >= " " and c != "\x7f")
+        name = line.strip(_WRAPPING)
+        if name and not name.endswith(":"):
             return name[:NAME_LIMIT].rstrip()
     return None
 

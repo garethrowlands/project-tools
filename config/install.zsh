@@ -79,7 +79,10 @@ fi
 # settings.json; the same rule as kitty/focus_watcher.py). The python3 found now
 # is written in full, since the PATH Claude runs hooks with may reach an older
 # /usr/bin/python3 first. A hook from an old checkout or python is replaced.
-hook_cmd="${commands[python3]} $ROOT/python/claude-session-name/hook.py"
+# `|| true`: exit 2 from this hook would block the prompt, and python exits 2
+# when hook.py has gone (repo moved, a branch without it) — every prompt in
+# every session would be refused.
+hook_cmd="${commands[python3]} $ROOT/python/claude-session-name/hook.py || true"
 for dir in $HOME/.claude(N/) $HOME/.claude-*(N/); do
   [[ -e $dir/.claude.json || -e $dir/settings.json ]] || continue
   settings=$dir/settings.json

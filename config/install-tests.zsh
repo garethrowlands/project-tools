@@ -49,8 +49,13 @@ is 'micro colorscheme is set' "$(jq -r .colorscheme $C/micro/settings.json)" cat
 is 'micro settings.json keeps its other settings' "$(jq -r .softwrap $C/micro/settings.json)" true
 is 'the old micro settings.json is kept' "$(jq -r .colorscheme $C/micro/settings.json.pre-theme)" default
 
-hook_cmd="${commands[python3]} $ROOT/python/claude-session-name/hook.py"
+hook_cmd="${commands[python3]} $ROOT/python/claude-session-name/hook.py || true"
 is 'naming hook added to ~/.claude' "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' $H/.claude/settings.json)" $hook_cmd
+# exit 2 from a UserPromptSubmit hook blocks the prompt: a hook.py that has gone
+# (repo moved, branch without it) must not stop every prompt in every session.
+installed_cmd=$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' $H/.claude/settings.json)
+sh -c "${installed_cmd/claude-session-name\/hook.py/claude-session-name/gone.py}" </dev/null >/dev/null 2>&1
+is 'the installed naming hook exits 0 when hook.py is missing' $? 0
 is 'naming hook has a timeout' "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].timeout' $H/.claude/settings.json)" 5
 is '~/.claude keeps its other settings' "$(jq -r '.model + " " + .hooks.Stop[0].hooks[0].command' $H/.claude/settings.json)" 'sonnet say done'
 is 'the old ~/.claude settings.json is kept' "$(jq -r .model $H/.claude/settings.json.pre-hook)" sonnet
