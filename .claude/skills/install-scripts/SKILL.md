@@ -95,6 +95,10 @@ With kitty 0.50 and Claude Code 2.1.295 or later the watcher takes an agent's st
 
 A claude window's name (`agent_title`) is the title Claude Code sets on its window, which the watcher reads as kitty's `child_title`, so a `set_kitty_title` hook in `~/.zshrc` doesn't hide it. If you also want kitty's own window title (and an untitled tab's, before `tab_bar.py` names it for its project) to follow Claude, call `kitty @ set-window-title --temporary`: without `--temporary` the hook's title overrides every later title a program sets.
 
+## Claude session naming hook (`python/claude-session-name/`)
+
+`zsh config/install.zsh` registers `python/claude-session-name/hook.py` as a `UserPromptSubmit` hook in the `settings.json` of `~/.claude` and every `~/.claude-*` config dir Claude Code has used, keeping the original as `settings.json.pre-hook`. The hook command names this checkout and the `python3` found at install time by full path, so run `config/install.zsh` again after moving the repo or changing Python (the old entry is replaced). Run it from the main checkout, not a worktree. New sessions pick it up; running ones on their next start. See `docs/project-picker.md` ("Claude session names").
+
 ## kitty link handling (`kitty/`)
 
 Symlink the kittens and config into the kitty config directory (kitty follows the symlinks), include the mappings, and source the zsh side. Move any existing `~/.config/kitty/open-actions.conf` aside first — this one replaces it.

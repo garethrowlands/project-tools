@@ -133,8 +133,10 @@ printf '%s' "$kitty_ls" | jq -r --arg self "${KITTY_WINDOW_ID:-0}" --arg q "'" -
 ' >| $tmp/typed
 
 # Dropped on the way: the overlay this runs in when launched from a key
-# binding (it would run save-session again on every start), and the user vars
-# kitty/focus_watcher.py keeps — they describe the windows as they were.
+# binding (it would run save-session again on every start), and the state vars
+# kitty/focus_watcher.py keeps (agent_state, seen_at) — they describe the
+# windows as they were. agent_title is kept on purpose: it is the resumed
+# session's own name, shown until Claude Code sets the window title.
 awk -v map=$tmp/resume -v typed_map=$tmp/typed -v self="${KITTY_WINDOW_ID:-0}" '
   BEGIN {
     while ((getline line < map) > 0) { tab = index(line, "\t"); resume[substr(line, 1, tab - 1)] = substr(line, tab + 1) }
