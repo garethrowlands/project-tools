@@ -375,7 +375,12 @@ def refresh(boss: Any, window: Any, looked_at: bool) -> None:
     raw = getattr(window, 'child_title', None)
     if raw is None:
         raw = getattr(window, 'title', '')
-    title = clean_title(str(raw or '')) if claude_pid(window) else ''
+    raw = str(raw or '')
+    # the shell titles a window with the command typed at its prompt (`fg`,
+    # `claudek`), which claude may not replace: that is no session title
+    if raw.strip() == str(getattr(window, 'last_cmd_cmdline', '') or '').strip():
+        raw = ''
+    title = clean_title(raw) if claude_pid(window) else ''
     state_changed = state != published.get(window.id, '')
     # None for a window not seen before, so its title is checked even if it is '':
     # a var left by an older copy of this watcher may still be there

@@ -812,7 +812,19 @@ t1.title = 'project-tools'
 t1.child_title = '✳ Conversation title'
 fw.poll(boss)
 check('title: Claude\'s own title (child_title) wins over an override', t1.user_vars.get('agent_title') == 'Conversation title', t1.user_vars)
-del t1.child_title
+
+# the shell titles a window with the command typed at its prompt (`fg` to
+# resume a suspended claude, `claudek`, `claude -c`), and claude may not set
+# its own again: that title is the command, not the session's
+for typed in ('fg', 'claudek', 'claude -c'):
+    t1.last_cmd_cmdline = typed
+    t1.child_title = typed
+    fw.poll(boss)
+    check(f'title: the command typed ({typed!r}) is no title', 'agent_title' not in t1.user_vars, t1.user_vars)
+t1.child_title = '✳ Back again'
+fw.poll(boss)
+check('title: claude\'s own title after the command typed is kept', t1.user_vars.get('agent_title') == 'Back again', t1.user_vars)
+del t1.child_title, t1.last_cmd_cmdline
 
 t3 = AgentWindow(33, 599, proc='zsh')
 t3.title = 'project-tools'
