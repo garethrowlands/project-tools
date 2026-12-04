@@ -1,6 +1,7 @@
 #!/usr/bin/env zsh
 # Link the files in config/ to where the tools read them, and point kitty, btop
-# and micro at the Catppuccin Mocha theme. Safe to run again: anything that is
+# and micro at the Catppuccin Mocha theme, and register Claude Code's session
+# naming hook in each config dir. Safe to run again: anything that is
 # already right is left alone, and a real file in the way is moved aside to
 # NAME.pre-symlink first (the original is never lost).
 #
@@ -71,5 +72,36 @@ else
     jq --indent 4 --arg t $micro_theme '.colorscheme = $t' $micro_conf.pre-theme > $micro_conf &&
     print "edited   $micro_conf (original kept as settings.json.pre-theme)"
 fi
+
+# Claude Code names its sessions through python/claude-session-name/hook.py, a
+# UserPromptSubmit hook registered in each config dir's settings.json: ~/.claude
+# and every ~/.claude-* that Claude Code has used (holds .claude.json or
+# settings.json; the same rule as kitty/focus_watcher.py). The python3 found now
+# is written in full, since the PATH Claude runs hooks with may reach an older
+# /usr/bin/python3 first. A hook from an old checkout or python is replaced.
+hook_cmd="${commands[python3]} $ROOT/python/claude-session-name/hook.py"
+for dir in $HOME/.claude(N/) $HOME/.claude-*(N/); do
+  [[ -e $dir/.claude.json || -e $dir/settings.json ]] || continue
+  settings=$dir/settings.json
+  if [[ ! -e $settings ]]; then
+    jq -n --indent 2 --arg cmd $hook_cmd \
+      '{hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $cmd, timeout: 5}]}]}}' > $settings &&
+      print "wrote    $settings"
+  elif ! present=$(jq -r --arg cmd $hook_cmd '
+      [(.hooks.UserPromptSubmit // [])[] | .hooks[]? | (.command // "") | select(contains("claude-session-name/hook.py"))]
+      | if . == [$cmd] then "yes" else "no" end' $settings 2>/dev/null); then
+    print "skipped  $settings (jq cannot read it; add the UserPromptSubmit hook $hook_cmd to it)"
+  elif [[ $present == yes ]]; then
+    print "ok       $settings"
+  else
+    cp $settings $settings.pre-hook &&
+      jq --indent 2 --arg cmd $hook_cmd '
+        .hooks.UserPromptSubmit = (
+          [(.hooks.UserPromptSubmit // [])[]
+           | select(any(.hooks[]?; (.command // "") | contains("claude-session-name/hook.py")) | not)]
+          + [{hooks: [{type: "command", command: $cmd, timeout: 5}]}])' $settings.pre-hook > $settings &&
+      print "edited   $settings (original kept as settings.json.pre-hook)"
+  fi
+done
 
 print "Reload kitty's config (ctrl+shift+f5) to pick up the theme."

@@ -24,6 +24,12 @@ print -r -- 'foreground #cccccc' > $C/kitty/current-theme.conf
 print -r -- 'font_family = "mine"' > $C/mdfried/config.toml
 print -r -- $'#? btop\ncolor_theme = "Default"\ntheme_background = true' > $C/btop/btop.conf
 
+# Claude Code config dirs: ~/.claude with settings of its own, ~/.claude-k used
+# (it has .claude.json) but with no settings.json yet, and a backup that isn't one.
+mkdir -p $H/.claude $H/.claude-k $H/.claude-backup
+print -r -- '{"model": "sonnet", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}}' > $H/.claude/settings.json
+print -r -- '{}' > $H/.claude-k/.claude.json
+
 HOME=$H XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out1 2>&1
 
 want="include $ROOT/kitty/themes/catppuccin-mocha-crust.conf"
@@ -43,11 +49,20 @@ is 'micro colorscheme is set' "$(jq -r .colorscheme $C/micro/settings.json)" cat
 is 'micro settings.json keeps its other settings' "$(jq -r .softwrap $C/micro/settings.json)" true
 is 'the old micro settings.json is kept' "$(jq -r .colorscheme $C/micro/settings.json.pre-theme)" default
 
+hook_cmd="${commands[python3]} $ROOT/python/claude-session-name/hook.py"
+is 'naming hook added to ~/.claude' "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' $H/.claude/settings.json)" $hook_cmd
+is 'naming hook has a timeout' "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].timeout' $H/.claude/settings.json)" 5
+is '~/.claude keeps its other settings' "$(jq -r '.model + " " + .hooks.Stop[0].hooks[0].command' $H/.claude/settings.json)" 'sonnet say done'
+is 'the old ~/.claude settings.json is kept' "$(jq -r .model $H/.claude/settings.json.pre-hook)" sonnet
+is 'settings.json written in ~/.claude-k' "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' $H/.claude-k/settings.json)" $hook_cmd
+is 'a ~/.claude-* that is not a config dir is left alone' "$(ls -A $H/.claude-backup)" ''
+
 # A second run changes nothing and says so.
 cp -p $C/btop/btop.conf $T/btop.before
 HOME=$H XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out2 2>&1
 is 'a second run reports nothing moved, linked, written or edited' "$(grep -cE '^(moved|linked|wrote|edited)' $T/out2)" 0
 is 'a second run leaves btop.conf alone' "$(cmp -s $C/btop/btop.conf $T/btop.before && echo same)" same
+is 'a second run adds no second naming hook' "$(jq '.hooks.UserPromptSubmit | length' $H/.claude/settings.json)" 1
 
 # With no btop.conf yet it is skipped, not created.
 rm $C/btop/btop.conf
@@ -64,5 +79,17 @@ cp $C/micro/settings.json $T/micro.before
 HOME=$H XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out5 2>&1
 is 'an unreadable micro settings.json is left alone' "$(cmp -s $C/micro/settings.json $T/micro.before && echo same)" same
 is 'an unreadable micro settings.json is reported' "$(grep -c '^skipped.*micro' $T/out5)" 1
+
+# A naming hook from an old checkout or python is replaced, not added to.
+jq '.hooks.UserPromptSubmit[0].hooks[0].command = "python3 /old/python/claude-session-name/hook.py"' $H/.claude-k/settings.json > $T/s && mv $T/s $H/.claude-k/settings.json
+HOME=$H XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out6 2>&1
+is 'a stale naming hook is replaced' "$(jq -r '[.hooks.UserPromptSubmit[].hooks[0].command] | join(",")' $H/.claude-k/settings.json)" $hook_cmd
+
+# A Claude settings.json jq cannot read is left alone.
+print -r -- '{ // mine' > $H/.claude-k/settings.json
+cp $H/.claude-k/settings.json $T/claude.before
+HOME=$H XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out7 2>&1
+is 'an unreadable Claude settings.json is left alone' "$(cmp -s $H/.claude-k/settings.json $T/claude.before && echo same)" same
+is 'an unreadable Claude settings.json is reported' "$(grep -c '^skipped.*\.claude-k' $T/out7)" 1
 
 exit $fail
