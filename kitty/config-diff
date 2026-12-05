@@ -1,0 +1,36 @@
+#!/usr/bin/env zsh
+# Would the repo's kitty config change anything? Compares what kitty makes of
+# your kitty config directory as it is now with what it would make of it with
+# kitty.conf replaced by the repo's kitty/kitty.conf template and
+# kitty-base.conf, macos.conf and linux.conf by the repo's files.
+# Nothing under the config directory is changed: the comparison runs on a copy
+# made of symlinks in a temp directory.
+#
+#   zsh kitty/config-diff [CONFIG_DIR]    # default ~/.config/kitty
+#
+# Prints the differences (current < > repo) and exits 1, or prints
+# "no difference" and exits 0. Run it before switching kitty.conf over to the
+# template, and after editing the shared files, to see what changes.
+
+ROOT=${0:A:h:h}
+DIR=${1:-${XDG_CONFIG_HOME:-$HOME/.config}/kitty}
+T=$(mktemp -d)
+trap 'rm -rf $T' EXIT
+
+[[ -f $DIR/kitty.conf ]] || { print -u2 "config-diff: no $DIR/kitty.conf"; exit 2 }
+
+mkdir $T/stage
+for f in $DIR/*(DN); do
+  [[ ${f:t} == (kitty.conf|kitty-base.conf|macos.conf|linux.conf) ]] || ln -s $f $T/stage/
+done
+ln -s $ROOT/kitty/{kitty-base,macos,linux}.conf $T/stage/
+cp $ROOT/kitty/kitty.conf $T/stage/kitty.conf
+
+KITTY_CONFIG_DIRECTORY=$DIR kitty +launch $ROOT/kitty/config_dump.py $DIR/kitty.conf > $T/current 2>&1 || exit 2
+KITTY_CONFIG_DIRECTORY=$T/stage kitty +launch $ROOT/kitty/config_dump.py $T/stage/kitty.conf > $T/repo 2>&1 || exit 2
+
+if diff $T/current $T/repo; then
+  print "no difference ($(wc -l < $T/current | tr -d ' ') settings and bindings compared)"
+else
+  exit 1
+fi

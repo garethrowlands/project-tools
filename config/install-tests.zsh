@@ -36,6 +36,20 @@ want="include $ROOT/kitty/themes/catppuccin-mocha-crust.conf"
 is 'kitty current-theme.conf includes the repo theme' "$(grep -x "include.*" $C/kitty/current-theme.conf)" $want
 is 'kitty dark-theme.auto.conf is created' "$(grep -x "include.*" $C/kitty/dark-theme.auto.conf)" $want
 is 'the old kitty theme is kept' "$(<$C/kitty/current-theme.conf.pre-symlink)" 'foreground #cccccc'
+for f in kitty-base.conf macos.conf linux.conf; do
+  is "kitty $f is a link into the repo" "$(readlink $C/kitty/$f)" $ROOT/kitty/$f
+done
+is 'a missing kitty.conf is written from the template' "$(cmp -s $C/kitty/kitty.conf $ROOT/kitty/kitty.conf && echo same)" same
+# An existing kitty.conf is never touched, whether or not it uses the shared files.
+H2=$T/home2; mkdir -p $H2/.config/kitty
+print -r -- 'font_size 9' > $H2/.config/kitty/kitty.conf
+HOME=$H2 XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out-kitty 2>&1
+is 'an existing kitty.conf is left alone' "$(<$H2/.config/kitty/kitty.conf)" 'font_size 9'
+is 'an existing kitty.conf without the include is reported' "$(grep -c '^skipped.*kitty.conf' $T/out-kitty)" 1
+print -r -- $'include kitty-base.conf\ninclude ${KITTY_OS}.conf\nfont_size 9' > $H2/.config/kitty/kitty.conf
+HOME=$H2 XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out-kitty2 2>&1
+is 'a kitty.conf with the include is ok' "$(grep -c '^ok.*kitty/kitty.conf' $T/out-kitty2)" 1
+is 'a kitty.conf with the include keeps its own lines' "$(tail -1 $H2/.config/kitty/kitty.conf)" 'font_size 9'
 is 'btop theme is a link into the repo' "$(readlink $C/btop/themes/catppuccin_mocha.theme)" $ROOT/config/btop/themes/catppuccin_mocha.theme
 is 'mdfried config is a link into the repo' "$(readlink $C/mdfried/config.toml)" $ROOT/config/mdfried/config.toml
 is 'the old mdfried config is kept' "$(<$C/mdfried/config.toml.pre-symlink)" 'font_family = "mine"'
