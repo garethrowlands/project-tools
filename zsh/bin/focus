@@ -1,0 +1,116 @@
+#!/usr/bin/env zsh
+# Puts one kind of kitty window away and brings the other back: at the weekend
+# `focus personal` saves and closes every work window, and `focus work` on
+# Monday brings them back (and puts the personal ones away).
+#
+#   focus [--force] personal|work
+#
+# A window is work if its folder is under a work root, listed one per line in
+# ~/.config/project-tools/work-roots (`~` allowed; blank and # lines ignored;
+# without the file, the one root ~/gitlab.kfplc.com). Everything else is
+# personal. Each window is sorted by its own folder, so a tab mixing the two
+# keeps its other windows.
+#
+# The windows put away are saved by save-session (--only), so a Claude in one
+# comes back resumed, to ~/.config/kitty/sessions/work.kitty-session (or
+# personal.kitty-session). A file that is there holds windows put away and not
+# yet brought back, so more are added to it, never written over it. Nothing is
+# closed unless every window to close is in the file. A window whose Claude is
+# working (the agent_state user var kitty/focus_watcher.py keeps) stops the
+# switch unless --force. The window focus runs in is never closed.
+#
+# Needs kitty's socket (KITTY_LISTEN_ON): run it from a shell in kitty.
+
+setopt extended_glob
+
+usage() { print -r -- "usage: focus [--force] personal|work" >&2; exit 2 }
+
+local force=0
+[[ $1 == --force ]] && { force=1; shift }
+(( $# == 1 )) && [[ $1 == (personal|work) ]] || usage
+local kind=$1 away
+[[ $kind == personal ]] && away=work || away=personal
+
+local sessions=$HOME/.config/kitty/sessions
+local away_file=$sessions/$away.kitty-session
+
+# _focus_roots — the work roots, resolved, one per line
+_focus_roots() {
+  local file=$HOME/.config/project-tools/work-roots line
+  local -a roots
+  if [[ -f $file ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+      line=${${line##[[:space:]]#}%%[[:space:]]#}
+      [[ -z $line || $line == \#* ]] && continue
+      roots+=(${line/#\~/$HOME})
+    done < $file
+  else
+    roots=($HOME/gitlab.kfplc.com)
+  fi
+  local r
+  for r in $roots; do print -r -- ${r:A}; done
+}
+
+# _focus_kind CWD — work or personal
+_focus_kind() {
+  local cwd=${1:A} r
+  for r in $ROOTS; do
+    [[ $cwd == $r || $cwd == $r/* ]] && { print work; return }
+  done
+  print personal
+}
+
+local -a ROOTS
+ROOTS=(${(f)"$(_focus_roots)"})
+
+local kitty_ls
+kitty_ls=$(kitty @ ls 2>/dev/null) || { print -r -- "kitty not available" >&2; exit 1 }
+
+# the windows of the kind put away, and those whose Claude is working
+local -a ids busy
+local id cwd tab state title
+while IFS=$'\t' read -r id cwd tab state title; do
+  [[ $(_focus_kind $cwd) == $away ]] || continue
+  if [[ $id == ${KITTY_WINDOW_ID:-} ]]; then
+    print -r -- "this window stays open" >&2
+    continue
+  fi
+  ids+=($id)
+  [[ $state == working ]] && busy+=("$tab: $title")
+done < <(print -r -- $kitty_ls | jq -r '
+  .[].tabs[] | .title as $tab | .windows[] |
+  [.id, (.cwd // ""), $tab, (.user_vars.agent_state // ""), (.user_vars.agent_title // .title // "")] | @tsv')
+
+if (( $#busy && ! force )); then
+  print -r -- "Claude is working in: ${(j:, :)busy} — wait, or use --force" >&2
+  exit 2
+fi
+
+if (( ! $#ids )); then
+  print -r -- "no $away windows open"
+else
+  mkdir -p $sessions || exit 1
+  local tmp
+  tmp=$(mktemp $sessions/.focus.XXXXXX) || exit 1
+  if ! ${0:A:h}/save-session --only ${(j:,:)ids} $tmp >/dev/null; then
+    rm -f $tmp
+    print -r -- "could not save the $away windows; nothing closed" >&2
+    exit 1
+  fi
+  local -a missing
+  for id in $ids; do
+    grep -Eq "kitty-unserialize-data=\\{\"id\": *${id}[,}]" $tmp || missing+=($id)
+  done
+  if (( $#missing )); then
+    rm -f $tmp
+    print -r -- "windows ${(j:, :)missing} were not saved; nothing closed" >&2
+    exit 1
+  fi
+  if [[ -e $away_file ]]; then
+    sed -n '/^new_tab/,$p' $tmp >> $away_file && rm -f $tmp || exit 1
+  else
+    mv $tmp $away_file || exit 1
+  fi
+  for id in $ids; do kitty @ close-window --match id:$id 2>/dev/null; done
+  print -r -- "put away $#ids $away windows to $away_file"
+fi
