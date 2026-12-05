@@ -68,8 +68,10 @@ save-session already records what's needed to recover them.
   tab only the work windows close; the saved file keeps the tab's name with
   just those windows.
 - Files: `~/.config/kitty/sessions/work.kitty-session` and
-  `personal.kitty-session` (*my call*: the existing two-tab
-  `personal.kitty-session` is overwritten by the first `focus work`).
+  `personal.kitty-session`. A file that exists holds windows put away and not
+  yet restored, so putting more away appends to it (*my call*). The existing
+  hand-written two-tab `personal.kitty-session` counts as such: its tabs come
+  back with the first `focus personal`.
 
 ## My calls (for the user to check)
 
