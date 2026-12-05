@@ -17,15 +17,17 @@ _rc_cmd() {
 }
 
 # runs SCRIPT on $REMOTE_CLAUDE_HOST (default demi) with stdout passed through.
-# 3: Tailscale wants a fresh login (URL on stderr); 2: demi isn't answering;
+# 3: Tailscale wants a fresh login (URL on stderr); 2: the host isn't answering;
 # otherwise the remote exit status, with the remote stderr passed through.
 # $REMOTE_CLAUDE_SSH overrides the ssh program.
 _rc_ssh() {
-  local err url pid rc
+  local err url pid rc host=${REMOTE_CLAUDE_HOST:-demi}
   err=$(mktemp "${TMPDIR:-/tmp}/remote-claude-ssh-XXXXXX") || return 1
-  # stdin passed explicitly: a background job's would otherwise be /dev/null
-  ${REMOTE_CLAUDE_SSH:-ssh} -o ConnectTimeout=8 -o ServerAliveInterval=15 -T \
-    "${REMOTE_CLAUDE_HOST:-demi}" "bash -lc $(_rc_q "$1")" <&0 2> "$err" &
+  # no remote command reads stdin: </dev/null leaves typeahead for the shell and
+  # keeps `remote-claude ls &` from stopping on SIGTTIN. LogLevel=INFO on the command
+  # line beats a QUIET or ERROR in ssh_config, which would hide Tailscale's check banner
+  ${REMOTE_CLAUDE_SSH:-ssh} -o ConnectTimeout=8 -o ServerAliveInterval=15 -o LogLevel=INFO -T \
+    "$host" "bash -lc $(_rc_q "$1")" < /dev/null 2> "$err" &
   pid=$!
   setopt localoptions localtraps
   # a background job ignores ^C, so take ssh down with us
@@ -37,13 +39,14 @@ _rc_ssh() {
     fi
     sleep 0.2
   done
-  wait $pid; rc=$?
+  # already reaped if the check banner stopped it (zsh would say it's no child)
+  wait $pid 2>/dev/null; rc=$?
   if grep -q 'requires an additional check' "$err"; then
     url=$(grep -oE 'https://[^[:space:]]+' "$err" | head -n 1)
-    print -ru2 -- "demi wants a fresh Tailscale login: $url"
+    print -ru2 -- "$host wants a fresh Tailscale login: $url"
     rc=3
   elif (( rc == 255 )) && grep -qE '^ssh: (connect to host|Could not resolve hostname)|timed out' "$err"; then
-    print -ru2 -- "demi isn't answering"
+    print -ru2 -- "$host isn't answering"
     rc=2
   else
     cat "$err" >&2
