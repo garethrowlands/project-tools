@@ -39,6 +39,11 @@ is 'the old kitty theme is kept' "$(<$C/kitty/current-theme.conf.pre-symlink)" '
 for f in kitty-base.conf macos.conf linux.conf; do
   is "kitty $f is a link into the repo" "$(readlink $C/kitty/$f)" $ROOT/kitty/$f
 done
+for f in links.conf open-actions.conf open_local.py hint_menu.py shaders.conf tab_bar.py shaders/gentle.pipeline shaders/bell-ring.slang; do
+  is "kitty $f is a link into the repo" "$(readlink $C/kitty/$f)" $ROOT/kitty/$f
+done
+watcher=$(awk '$1 == "watcher" {print $2}' $ROOT/kitty/kitty-base.conf)
+is "the watcher kitty-base.conf names ($watcher) is focus_watcher.py" "$(readlink $C/kitty/$watcher)" $ROOT/kitty/focus_watcher.py
 is 'a missing kitty.conf is written from the template' "$(cmp -s $C/kitty/kitty.conf $ROOT/kitty/kitty.conf && echo same)" same
 # An existing kitty.conf is never touched, whether or not it uses the shared files.
 H2=$T/home2; mkdir -p $H2/.config/kitty
