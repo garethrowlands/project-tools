@@ -39,6 +39,10 @@ is 'the old kitty theme is kept' "$(<$C/kitty/current-theme.conf.pre-symlink)" '
 is 'btop theme is a link into the repo' "$(readlink $C/btop/themes/catppuccin_mocha.theme)" $ROOT/config/btop/themes/catppuccin_mocha.theme
 is 'mdfried config is a link into the repo' "$(readlink $C/mdfried/config.toml)" $ROOT/config/mdfried/config.toml
 is 'the old mdfried config is kept' "$(<$C/mdfried/config.toml.pre-symlink)" 'font_family = "mine"'
+# carapace reads specs from its config dir: $XDG_CONFIG_HOME/carapace if set,
+# else (macOS) ~/Library/Application Support/carapace
+is 'carapace focus spec is a link into the repo' "$(readlink "$H/Library/Application Support/carapace/specs/focus.yaml")" $ROOT/config/carapace/specs/focus.yaml
+is 'carapace focus spec follows XDG_CONFIG_HOME' "$(HOME=$T/xdg XDG_CONFIG_HOME=$T/xdg/cfg zsh $ROOT/config/install.zsh >/dev/null 2>&1; readlink $T/xdg/cfg/carapace/specs/focus.yaml)" $ROOT/config/carapace/specs/focus.yaml
 is 'skhd kitty_console is a link into the repo' "$(readlink $C/skhd/kitty_console)" $ROOT/skhd/kitty_console
 is 'the old skhd kitty_console is kept' "$(<$C/skhd/kitty_console.pre-symlink)" 'old toggle'
 is 'btop color_theme is set' "$(grep '^color_theme' $C/btop/btop.conf)" 'color_theme = "catppuccin_mocha"'

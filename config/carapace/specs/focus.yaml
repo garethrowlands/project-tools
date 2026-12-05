@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://carapace.sh/schemas/command.json
+# Completion for zsh/bin/focus, read by carapace (linked into its specs dir by
+# config/install.zsh).
+name: focus
+description: put work or personal kitty windows away
+flags:
+  --force: close windows even if a Claude is working
+completion:
+  positional:
+    - ["personal\tput work away, bring personal back", "work\tput personal away, bring work back"]

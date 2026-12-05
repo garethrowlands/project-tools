@@ -1,5 +1,6 @@
 #!/usr/bin/env zsh
-# Link the files in config/ to where the tools read them, and point kitty, btop
+# Link the files in config/ to where the tools read them (carapace's focus
+# spec included), and point kitty, btop
 # and micro at the Catppuccin Mocha theme, and register Claude Code's session
 # naming hook in each config dir. Safe to run again: anything that is
 # already right is left alone, and a real file in the way is moved aside to
@@ -41,6 +42,17 @@ done
 
 link $ROOT/config/btop/themes/catppuccin_mocha.theme $CONFIG/btop/themes/catppuccin_mocha.theme
 link $ROOT/config/mdfried/config.toml $CONFIG/mdfried/config.toml
+# carapace (the zsh completer) reads specs from its own config dir: under
+# $XDG_CONFIG_HOME if set, else Go's user config dir (on macOS
+# ~/Library/Application Support). focus.yaml completes zsh/bin/focus.
+if [[ -n $XDG_CONFIG_HOME ]]; then
+  carapace_dir=$XDG_CONFIG_HOME/carapace
+elif [[ $OSTYPE == darwin* ]]; then
+  carapace_dir="$HOME/Library/Application Support/carapace"
+else
+  carapace_dir=$HOME/.config/carapace
+fi
+link $ROOT/config/carapace/specs/focus.yaml "$carapace_dir/specs/focus.yaml"
 link $ROOT/skhd/kitty_console $CONFIG/skhd/kitty_console   # bound in ~/.skhdrc
 
 # btop rewrites its own btop.conf, so it is edited in place, not linked.
