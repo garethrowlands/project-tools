@@ -129,6 +129,14 @@ sessions' entries from `claude agents --json --all`).
   `rm` refused a prefix; `rm` by exact name was refused by `claude rm` (1
   unpushed commit) and its message passed through. Afterwards the session was
   listed as exited (◦).
+- **Re-run after `gh auth login` on demi** (which also set `gh auth
+  git-credential` as git's helper for github.com): `remote-claude new
+  --no-window -n live-check-2 "<same brief>"` committed and **pushed
+  unattended** (`origin/live-check-2` appeared); `ls` showed `done`. Git
+  identity was still unset; the session again used `-c` for the commit.
+- `claude rm` removed that session but left the worktree the session had made
+  itself (no `-w`), so a self-made worktree must be removed by hand. Test
+  sessions, worktrees and branches (local and on GitHub) were then removed.
 
 ## Goals
 
