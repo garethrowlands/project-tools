@@ -109,15 +109,29 @@ for f in open_local.py hint_menu.py open-actions.conf links.conf; do
   ln -s $PWD/kitty/$f ~/.config/kitty/$f
 done
 echo 'include links.conf' >> ~/.config/kitty/kitty.conf
-echo "source $PWD/kitty/kitty-cd-link.zsh" >> ~/.zshrc
-echo "source $PWD/zsh/functions/aliases.zsh" >> ~/.zshrc   # ls/rg/fd print hyperlinks
 ```
+
+A `~/.zshrc` from the `zsh/zshrc` template (below) already has the zsh side: `kitty-cd-link.zsh` and hyperlinking `ls`/`ll`/`tree`, `rg` and `fd`. Without it, add `source $PWD/kitty/kitty-cd-link.zsh` and `source $PWD/zsh/functions/aliases.zsh` to `~/.zshrc`.
 
 Then reload kitty's config (Cmd+Ctrl+,) and start a new shell. Needs kitty's shell integration and `micro`, `mdfried`, `yazi` on `PATH`. See `docs/kitty-links.md`.
 
 ## Unscroll after fzf-tab (`zsh/functions/fzf-tab-unscroll.zsh`)
 
 Source it from `~/.zshrc` after fzf-tab is loaded (after `source $ZSH/oh-my-zsh.sh`). It takes over Tab in kitty, outside tmux; check with `bindkey '^I'`, which should print `fzf-tab-unscroll`.
+
+## ~/.zshrc: shared base, one file per OS (`zsh/zshrc`, `zsh/zshrc-base.zsh`, `zsh/macos.zsh`, `zsh/linux.zsh`)
+
+The same split as kitty.conf below. `~/.zshrc` is the machine's own file: it sources `zsh/zshrc-base.zsh` (oh-my-zsh with p10k, fzf-tab and its unscroll, atuin, zoxide, the completion and fzf-tab styles, carapace, kitty integration, `set_kitty_title`, the eza `ls`/`ll`/`tree`, `project.zsh`, `sw.zsh`, `y`, `kitty-cd-link.zsh`), which sources `macos.zsh` or `linux.zsh` by `$OSTYPE` (`ZSHRC_OS=macos|linux` overrides). Its own lines go after that; work-only settings (the Athena proxy aliases, the `npm` wrapper that reads a GitLab token from 1Password, `no_proxy`) live only there, never in the public repo. Every optional tool is checked for first: oh-my-zsh gets only the plugins that are installed (and whose command is on `PATH`, for those that complain without it), p10k falls back to robbyrussell, and without oh-my-zsh the base runs `compinit` and sets `HISTFILE` itself, so a new machine has a working shell before it has the tools.
+
+`zsh config/install.zsh` writes `~/.zshrc` from the template only where there is none, pointing it at this checkout; an existing one is left alone. To switch a machine over, copy the template to a temp file, add the machine's own lines to it, and compare:
+
+```zsh
+cp zsh/zshrc /tmp/new.zshrc   # then add this machine's own lines
+zsh/zshrc-diff /tmp/new.zshrc # PATH, options, aliases, functions, zstyles, bindkeys, hooks, env
+cp ~/.zshrc ~/.zshrc.pre-template && cp /tmp/new.zshrc ~/.zshrc
+```
+
+On Ubuntu, `config/install-ubuntu-packages.sh` installs oh-my-zsh (with `--keep-zshrc`), p10k and the plugins, atuin, direnv, and carapace and yazi from their GitHub releases. A machine without `~/.p10k.zsh` gets p10k's setup wizard at the first prompt; copy another machine's `~/.p10k.zsh` instead to match it.
 
 ## kitty.conf: shared base, one file per OS (`kitty/kitty-base.conf`, `kitty/macos.conf`, `kitty/linux.conf`)
 
