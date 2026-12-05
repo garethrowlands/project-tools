@@ -129,7 +129,7 @@ include ${KITTY_OS}.conf     # macos.conf or linux.conf: kitty_mod and the OS-sp
 # machine-local overrides below (e.g. open_url_with wslview on WSL)
 ```
 
-`config/install.zsh` links the three files into `~/.config/kitty` and writes `kitty.conf` from the `kitty/kitty.conf` template only where there is none: an existing `kitty.conf` is never touched. To switch an existing machine over:
+`config/install.zsh` links the three files into `~/.config/kitty`, along with what `kitty-base.conf` includes or names (`links.conf`, `open-actions.conf`, `open_local.py`, `hint_menu.py`, `shaders.conf` and the shaders, `tab_bar.py`, and `focus_watcher.py` under the name of the base's `watcher` line), so the manual steps in the sections below are only needed on a machine not using the shared config. It writes `kitty.conf` from the `kitty/kitty.conf` template only where there is none: an existing `kitty.conf` is never touched. To switch an existing machine over:
 
 ```zsh
 zsh kitty/config-diff                         # must print "no difference"

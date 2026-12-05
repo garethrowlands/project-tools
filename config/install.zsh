@@ -49,6 +49,18 @@ done
 for f in kitty-base.conf macos.conf linux.conf; do
   link $ROOT/kitty/$f $CONFIG/kitty/$f
 done
+# What kitty-base.conf includes or names: link handling, the shader pipeline,
+# the tab bar, and the agent watcher under the name its `watcher` line uses
+# (a fresh name each time focus_watcher.py changes, since kitty caches a
+# watcher by path).
+for f in links.conf open-actions.conf open_local.py hint_menu.py shaders.conf tab_bar.py; do
+  link $ROOT/kitty/$f $CONFIG/kitty/$f
+done
+for f in $ROOT/kitty/shaders/*.(pipeline|slang)(N); do
+  link $f $CONFIG/kitty/shaders/${f:t}
+done
+watcher=$(awk '$1 == "watcher" {print $2}' $ROOT/kitty/kitty-base.conf)
+[[ -n $watcher ]] && link $ROOT/kitty/focus_watcher.py $CONFIG/kitty/$watcher
 kitty_conf=$CONFIG/kitty/kitty.conf
 if [[ ! -e $kitty_conf ]]; then
   cp $ROOT/kitty/kitty.conf $kitty_conf && print "wrote    $kitty_conf"
