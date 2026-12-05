@@ -1,0 +1,98 @@
+#!/usr/bin/env zsh
+# remote-claude ls [--json] | rm NAME | logs NAME — Claude Code background sessions
+# on the WSL laptop (demi), from the Mac.
+#
+# ls lists every session there (`claude agents --json --all`), one a line: its state
+# marker (as the window picker draws them; a dim ◦ for one that has exited), name,
+# project (the Mac project the session's directory maps to, a worktree to its repo)
+# and kind (interactive sessions say so), with ⇄ when a kitty window here has it
+# attached (user var remote_claude=<id>). --json prints claude's JSON unchanged.
+# rm removes a session (`claude rm`, which refuses one with unpushed work) by its
+# exact name or id; logs prints its log (`claude logs`) and also takes a unique prefix
+# of the name. A name matching several sessions is refused with the candidates.
+#
+# The host is $REMOTE_CLAUDE_HOST (default demi), reached by ssh over Tailscale:
+# exit 3 means Tailscale wants a fresh login (the URL is printed), 2 that demi isn't
+# answering; otherwise a remote failure's status and message are passed through.
+# No key binding.
+
+source "${0:A:h}/../functions/project.zsh"            # _project_tab_name
+source "${0:A:h}/../functions/claude-session.zsh"     # _claude_session_marker
+source "${0:A:h}/../functions/remote-claude-lib.zsh"  # _rc_ssh, _rc_cmd, _rc_rows, _rc_resolve
+
+_rc_usage() {
+  print -r -- "usage: remote-claude ls [--json] | rm NAME | logs NAME"
+}
+
+# fetches the laptop's $HOME and its sessions' JSON into rc_home and rc_json;
+# exits with _rc_ssh's status on failure
+_rc_fetch() {
+  local out
+  out=$(_rc_ssh 'printf "%s\n" "$HOME"; claude agents --json --all') || exit
+  rc_home=${out%%$'\n'*}
+  rc_json=${out#*$'\n'}
+  [[ $out == *$'\n'* ]] || rc_json=
+}
+
+_rc_ls() {
+  local json=0
+  case $# in
+    0) ;;
+    1) [[ $1 == --json ]] && json=1 || { _rc_usage >&2; exit 64 } ;;
+    *) _rc_usage >&2; exit 64 ;;
+  esac
+  _rc_fetch
+  if (( json )); then
+    print -r -- "$rc_json"
+    return
+  fi
+  local rows
+  rows=$(_rc_rows "$rc_json" "$rc_home") || {
+    print -ru2 -- "remote-claude: claude agents --json didn't give JSON"
+    exit 1
+  }
+  [[ -n $rows ]] || return 0
+  # sessions attached in a local kitty window; kitty not reachable means none
+  local -a attached
+  attached=( ${(f)"$(kitten @ ls 2>/dev/null |
+    jq -r '.[].tabs[].windows[].user_vars.remote_claude // empty' 2>/dev/null)"} )
+  local id name state kind dir label marker line
+  integer width=0
+  local -a lines
+  lines=( ${(f)rows} )
+  for line in $lines; do
+    IFS=$'\t\t' read -r id name state kind dir label <<< "$line"
+    (( ${#name} > width )) && width=${#name}
+  done
+  for line in $lines; do
+    IFS=$'\t\t' read -r id name state kind dir label <<< "$line"
+    if [[ $state == exited ]]; then
+      marker=$'\033[2m◦\033[0m'
+    else
+      marker=$(_claude_session_marker "$state")
+    fi
+    line="$marker ${(r:width:)name}  "$'\033[2m'"$label"
+    [[ -n $kind && $kind != background ]] && line+="  $kind"
+    line+=$'\033[0m'
+    [[ $id != - && ${attached[(Ie)$id]} -gt 0 ]] && line+=' ⇄'
+    print -r -- "$line"
+  done
+}
+
+# runs `claude SUBCOMMAND <id>` for the session NAME resolves to (RESOLVE_ARGS go to
+# _rc_resolve), with its output and status passed through
+_rc_on_session() {  # SUBCOMMAND NAME [RESOLVE_ARGS...]
+  local sub=$1 id; shift
+  _rc_fetch
+  id=$(_rc_resolve "$rc_json" "$@") || exit 1
+  _rc_ssh "$(_rc_cmd claude "$sub" "$id")"
+  exit
+}
+
+case $1 in
+  ls)   shift; _rc_ls "$@" ;;
+  rm)   (( $# == 2 )) || { _rc_usage >&2; exit 64 }; _rc_on_session rm "$2" --exact ;;
+  logs) (( $# == 2 )) || { _rc_usage >&2; exit 64 }; _rc_on_session logs "$2" ;;
+  -h|--help) _rc_usage ;;
+  *)    _rc_usage >&2; exit 64 ;;
+esac

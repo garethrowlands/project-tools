@@ -6,6 +6,7 @@
 _pass() { print "PASS: $1" }
 _fail() { print "FAIL: $1"; (( _failures++ )) }
 _assert_eq()       { [[ "$1" == "$2" ]] && _pass "$3" || _fail "$3: expected $(printf '%q' "$2"), got $(printf '%q' "$1")" }
+_assert_not_contains() { [[ "$1" != *"$2"* ]] && _pass "$3" || _fail "$3: output unexpectedly contains $(printf '%q' "$2")" }
 _assert_contains() { [[ "$1" == *"$2"* ]] && _pass "$3" || _fail "$3: $(printf '%q' "$1") does not contain $(printf '%q' "$2")" }
 
 integer _failures=0
@@ -185,6 +186,122 @@ _lib_run '_rc_local_path /home/gareth/p "/home/*"'
 _assert_eq "$(<$_zt/out)" "/home/gareth/p" "path: the laptop home is not a glob pattern"
 _lib_run '_rc_local_path /home/gareth /home/gareth'
 _assert_eq "$(<$_zt/out)" "$_home" "path: the laptop home itself maps to HOME"
+
+# --- bin/remote-claude: ls, rm, logs (fake ssh, fake kitten) ---
+_rc=${0:A:h}/../bin/remote-claude
+mkdir -p "$_zt/sbin"
+# fake ssh: unquotes the `bash -lc '<script>'` it is given, records the script, and
+# answers the fetch with /home/gareth and $FAKE_JSON (default the fixture), unless
+# $FAKE_FETCH_RC is set; any other script prints $FAKE_OUT / $FAKE_ERR and exits $FAKE_RC
+print -r -- '#!/bin/sh
+for a; do last=$a; done
+eval "set -- $last"
+printf "%s\n" "$3" >> '"$_zt"'/scripts
+case "$3" in
+  *"agents --json --all"*)
+    [ -n "$FAKE_FETCH_ERR" ] && printf "%s\n" "$FAKE_FETCH_ERR" >&2
+    [ -n "$FAKE_FETCH_RC" ] && exit "$FAKE_FETCH_RC"
+    printf "%s\n" /home/gareth; cat "${FAKE_JSON:-'"$_fixture"'}" ;;
+  *)
+    [ -n "$FAKE_OUT" ] && printf "%s\n" "$FAKE_OUT"
+    [ -n "$FAKE_ERR" ] && printf "%s\n" "$FAKE_ERR" >&2
+    exit "${FAKE_RC:-0}" ;;
+esac' > "$_zt/sbin/ssh"
+# fake kitten and kitty: `@ ls` answers $FAKE_LS, or fails (kitty not reachable) if it is empty
+for k in kitten kitty; do
+  print -r -- '#!/bin/sh
+[ "$2" = ls ] && [ -n "$FAKE_LS" ] && { printf "%s\n" "$FAKE_LS"; exit 0; }
+exit 1' > "$_zt/sbin/$k"
+done
+chmod +x "$_zt/sbin/"*
+
+# runs bin/remote-claude ARGS in a clean zsh; stdout to $_zt/out, stderr to $_zt/err,
+# rc in $rc, the remote scripts it ran (one per line) in $_zt/scripts
+_srun() {
+  : > "$_zt/scripts"
+  HOME=$_home KITTY_LISTEN_ON= PATH="$_zt/sbin:$PATH" REMOTE_CLAUDE_SSH=$_zt/sbin/ssh \
+    zsh -f "$_rc" "$@" > "$_zt/out" 2> "$_zt/err" < /dev/null
+  rc=$?
+}
+_fetch_script='printf "%s\n" "$HOME"; claude agents --json --all'
+_line() { grep -F -- "$1" "$_zt/out" }
+
+unset FAKE_LS
+_srun ls
+_assert_eq "$rc" 0 "ls: exits 0"
+_assert_eq "$(wc -l < $_zt/out | tr -d ' ')" 6 "ls: a row per session"
+[[ $(_line probe-ask) == $'\033[1;31m!\033[0m'* ]] && _pass "ls: the blocked row starts with the red !" || _fail "ls: blocked row: $(_line probe-ask | od -c | head -2)"
+[[ $(_line probe-exit) == $'\033[2m◦\033[0m'* ]] && _pass "ls: the exited row starts with a dim ◦" || _fail "ls: exited row: $(_line probe-exit)"
+[[ $(_line probe-work) == $'\033[33m…\033[0m'* ]] && _pass "ls: the working row starts with …" || _fail "ls: working row: $(_line probe-work)"
+_assert_contains "$(_line probe-int)" interactive "ls: the interactive row says interactive"
+_assert_not_contains "$(<$_zt/out)" background "ls: background kind is omitted"
+_assert_contains "$(_line probe-wt)" project-tools "ls: rows show the project label"
+_assert_not_contains "$(<$_zt/out)" "⇄" "ls: kitty not reachable: no attached marks"
+_assert_eq "$(<$_zt/err)" "" "ls: kitty not reachable: ... and no error"
+_assert_eq "$(<$_zt/scripts)" "$_fetch_script" "ls: fetches with one remote call"
+
+export FAKE_LS='[{"tabs":[{"id":1,"windows":[{"id":5,"user_vars":{}},{"id":6,"user_vars":{"remote_claude":"0902624f"}}]}]}]'
+_srun ls
+[[ $(_line probe-work) == *' ⇄' ]] && _pass "ls: an attached window is marked" || _fail "ls: attached: $(_line probe-work)"
+_assert_not_contains "$(_line probe-wait)" "⇄" "ls: ... and only that one"
+unset FAKE_LS
+
+_srun ls --json
+_assert_eq "$(<$_zt/out)" "$(<$_fixture)" "ls: --json passes the remote JSON through"
+
+FAKE_FETCH_RC=127 FAKE_FETCH_ERR='bash: claude: command not found' _srun ls
+_assert_eq "$rc" 127 "ls: a remote error is reported, not an empty list: exit status"
+_assert_contains "$(<$_zt/err)" "bash: claude: command not found" "ls: ... the remote error on stderr"
+_assert_eq "$(<$_zt/out)" "" "ls: ... and nothing on stdout"
+
+print -r -- '[{"id":"0badc0de","name":"not json' > "$_zt/bad.json"
+FAKE_JSON=$_zt/bad.json _srun ls
+[[ $rc != 0 && -z "$(<$_zt/out)" && -n "$(<$_zt/err)" ]] && _pass "ls: output that isn't JSON is an error" || _fail "ls: bad JSON: rc $rc out $(<$_zt/out) err $(<$_zt/err)"
+
+_srun rm probe-wait
+_assert_eq "$rc" 0 "rm: exits 0"
+_assert_eq "$(<$_zt/scripts)" "$_fetch_script
+'claude' 'rm' '0c61ee1a'" "rm: removes by exact name"
+
+_srun rm c19a2117
+_assert_eq "$(sed -n 2p $_zt/scripts)" "'claude' 'rm' 'c19a2117'" "rm: removes by id"
+
+_srun rm probe-wa
+_assert_eq "$rc" 1 "rm: refuses a prefix"
+_assert_eq "$(<$_zt/scripts)" "$_fetch_script" "rm: ... and runs nothing after the fetch"
+_assert_contains "$(<$_zt/err)" "no session matching 'probe-wa'" "rm: ... saying why"
+
+FAKE_RC=1 FAKE_ERR='refusing: unpushed commits' _srun rm probe-wait
+_assert_eq "$rc" 1 "rm: claude rm's refusal passes through: status"
+_assert_contains "$(<$_zt/err)" "unpushed commits" "rm: ... and message"
+
+print -r -- '[{"id":"11111111","name":"test sessions messaging","kind":"background","pid":1,"state":"working","cwd":"/opt/x"},
+  {"id":"22222222","name":"api","kind":"background","pid":2,"state":"done","cwd":"/opt/x"},
+  {"id":"33333333","name":"api-tests","kind":"background","pid":3,"state":"done","cwd":"/opt/x"}]' > "$_zt/spaces.json"
+FAKE_JSON=$_zt/spaces.json _srun rm 'test sessions messaging'
+_assert_eq "$rc:$(sed -n 2p $_zt/scripts)" "0:'claude' 'rm' '11111111'" "rm: a name with spaces resolves"
+
+_srun rm
+_assert_eq "$rc" 64 "rm: no name is a usage error"
+_assert_eq "$(<$_zt/scripts)" "" "rm: ... with nothing run"
+
+FAKE_OUT='log line' _srun logs probe-wo
+_assert_eq "$rc:$(sed -n 2p $_zt/scripts)" "0:'claude' 'logs' '0902624f'" "logs: prefix works"
+_assert_eq "$(<$_zt/out)" "log line" "logs: ... and its output passes through"
+
+FAKE_JSON=$_zt/spaces.json _srun logs ap
+_assert_eq "$rc" 1 "logs: an ambiguous prefix is refused"
+_assert_contains "$(<$_zt/err)" "api-tests" "logs: ... listing the candidates"
+
+_srun logs probe-int
+_assert_eq "$rc" 1 "logs: an interactive session is refused"
+
+_srun
+_assert_eq "$rc" 64 "usage: no subcommand exits 64"
+_assert_contains "$(<$_zt/err)" "usage: remote-claude" "usage: ... printed to stderr"
+_srun frobnicate
+_assert_eq "$rc" 64 "usage: an unknown subcommand exits 64"
+_assert_eq "$(<$_zt/scripts)" "" "usage: ... with nothing run"
 
 rm -rf "$_zt"
 if (( _failures == 0 )); then print "\nAll tests passed."; else print "\n$_failures test(s) failed."; exit 1; fi
