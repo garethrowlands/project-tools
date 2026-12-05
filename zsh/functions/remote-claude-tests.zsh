@@ -164,5 +164,27 @@ _assert_eq "$rc:$(<$_zt/out)$(<$_zt/err)" "1:desk is an interactive session; att
 _resolve de
 _assert_eq "$rc:$(<$_zt/out)$(<$_zt/err)" "1:no session matching 'de'" "resolve: a prefix never matches an interactive session"
 
+# --- fix round 1 ---
+_sessions='[{"name":"api","kind":"interactive","pid":1,"status":"idle"},{"id":"9","name":"api-tests","kind":"background","pid":2,"state":"done"}]'
+_resolve api
+_assert_eq "$rc:$(<$_zt/out)$(<$_zt/err)" "1:api is an interactive session; attach it where it was started" "resolve: an exact interactive name wins over a background prefix"
+_resolve ''
+_assert_eq "$rc:$(<$_zt/out)$(<$_zt/err)" "1:no session matching ''" "resolve: an empty query is refused"
+
+_lib_run '_rc_rows "$2" /home/gareth' '[{"id":"a1","kind":"background","pid":1,"state":"working","cwd":"/opt/x"},{"id":"a2","name":"n","pid":2,"state":"done","cwd":"/opt/y"}]'
+_assert_eq "$(<$_zt/out)" "a1		working	background	/opt/x	x
+a2	n	done		/opt/y	y" "rows: an empty name or kind keeps the columns in place"
+_lib_run '_rc_rows "not json" /home/gareth'
+[[ $rc != 0 && -z "$(<$_zt/out)" ]] && _pass "rows: invalid JSON fails" || _fail "rows: invalid JSON: rc $rc, out $(<$_zt/out)"
+
+_lib_run '_rc_local_path /opt/x ""'
+_assert_eq "$(<$_zt/out)" "/opt/x" "path: an empty laptop home maps nothing"
+_lib_run '_rc_local_path /home/gareth/p /home/gareth/'
+_assert_eq "$(<$_zt/out)" "$_home/p" "path: a trailing slash on the laptop home is ignored"
+_lib_run '_rc_local_path /home/gareth/p "/home/*"'
+_assert_eq "$(<$_zt/out)" "/home/gareth/p" "path: the laptop home is not a glob pattern"
+_lib_run '_rc_local_path /home/gareth /home/gareth'
+_assert_eq "$(<$_zt/out)" "$_home" "path: the laptop home itself maps to HOME"
+
 rm -rf "$_zt"
 if (( _failures == 0 )); then print "\nAll tests passed."; else print "\n$_failures test(s) failed."; exit 1; fi
