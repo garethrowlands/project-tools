@@ -17,7 +17,9 @@
 # yet brought back, so more are added to it, never written over it. Nothing is
 # closed unless every window to close is in the file. A window whose Claude is
 # working (the agent_state user var kitty/focus_watcher.py keeps) stops the
-# switch unless --force. The window focus runs in is never closed.
+# switch unless --force, and so does a Claude save-session could not give a
+# --resume (it would come back a bare shell). The window focus runs in is
+# never closed.
 #
 # Needs kitty's socket (KITTY_LISTEN_ON): run it from a shell in kitty.
 
@@ -67,19 +69,25 @@ local kitty_ls
 kitty_ls=$(kitty @ ls 2>/dev/null) || { print -r -- "kitty not available" >&2; exit 1 }
 
 # the windows of the kind put away, and those whose Claude is working
-local -a ids busy
-local id cwd tab state title
-while IFS=$'\t' read -r id cwd tab state title; do
+local -a ids busy claudes
+local -A label
+local id cwd tab state title is_claude
+# fields split on \x1f: a tab is IFS whitespace, so an empty field would vanish
+while IFS=$'\x1f' read -r id cwd tab state title is_claude; do
   [[ $(_focus_kind $cwd) == $away ]] || continue
   if [[ $id == ${KITTY_WINDOW_ID:-} ]]; then
     print -r -- "this window stays open" >&2
     continue
   fi
   ids+=($id)
+  label[$id]="$tab: $title"
+  [[ $is_claude == true ]] && claudes+=($id)
   [[ $state == working ]] && busy+=("$tab: $title")
 done < <(print -r -- $kitty_ls | jq -r '
   .[].tabs[] | .title as $tab | .windows[] |
-  [.id, (.cwd // ""), $tab, (.user_vars.agent_state // ""), (.user_vars.agent_title // .title // "")] | @tsv')
+  [.id, (.cwd // ""), $tab, (.user_vars.agent_state // ""), (.user_vars.agent_title // .title // ""),
+   ((.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last) == "claude")] |
+  map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")')
 
 if (( $#busy && ! force )); then
   print -r -- "Claude is working in: ${(j:, :)busy} — wait, or use --force" >&2
@@ -105,6 +113,17 @@ else
     rm -f $tmp
     print -r -- "windows ${(j:, :)missing} were not saved; nothing closed" >&2
     exit 1
+  fi
+  # a Claude closed without a --resume in the file would come back a bare
+  # shell: save-session gives one only when `claude agents --json` knows it
+  local -a unresumable
+  for id in $claudes; do
+    grep -Eq "\"id\":${id},\"cmd_at_shell_startup\":.*--resume " $tmp || unresumable+=("${label[$id]}")
+  done
+  if (( $#unresumable && ! force )); then
+    rm -f $tmp
+    print -r -- "cannot resume the Claude in: ${(j:, :)unresumable} — use --force to close it anyway" >&2
+    exit 2
   fi
   if [[ -e $away_file ]]; then
     sed -n '/^new_tab/,$p' $tmp >> $away_file && rm -f $tmp || exit 1
@@ -139,17 +158,27 @@ local run_dir=$HOME/.cache/project-tools/focus
 mkdir -p $run_dir || exit 1
 local line layout cdir data w cmd f new
 local -a words opts
-local -i n=0 failed=0 overlay
-title=
+local -i n=0 failed=0 overlay untitled=0 i
+local key
+title= key=
 while IFS= read -r line || [[ -n $line ]]; do
   case $line in
-    (new_tab|new_tab\ *) title=${${line#new_tab}# }; layout=; cdir= ;;
+    (new_tab|new_tab\ *)
+      title=${${line#new_tab}# }; layout=; cdir=
+      # an untitled tab's windows are kept together under a key of their own
+      if [[ -n $title ]]; then key=$title; else untitled+=1; key="@untitled $untitled"; fi
+      ;;
     (layout\ *) layout=${line#layout } ;;
     (cd\ *) cdir=${line#cd } ;;
     (launch\ *)
       words=(${(Q)${(z)${line#launch }}})
       data= cwd=$cdir overlay=0 opts=()
-      for w in $words; do
+      # options as `--opt=VALUE` (save-session) or `--opt VALUE` (by hand)
+      for (( i = 1; i <= $#words; i++ )); do
+        w=$words[i]
+        if [[ $w == --(cwd|var|title|type) ]]; then
+          w=$w=$words[i+1]; i+=1
+        fi
         case $w in
           (kitty-unserialize-data=*) data=${w#kitty-unserialize-data=} ;;
           (--type=overlay) overlay=1 ;;
@@ -158,6 +187,7 @@ while IFS= read -r line || [[ -n $line ]]; do
         esac
       done
       (( overlay )) && continue
+      cwd=${cwd/#\~/$HOME}
       [[ -n $cwd ]] && opts+=(--cwd=$cwd)
       cmd=$(print -r -- ${data:-'{}'} | jq -r '.cmd_at_shell_startup // empty | if type == "array" then map(@sh) | join(" ") else . end' 2>/dev/null)
       if [[ -n $cmd ]]; then
@@ -166,11 +196,13 @@ while IFS= read -r line || [[ -n $line ]]; do
         print -r -- "command rm -f -- ${(q)f}" >> $f
         opts+=(--env "KITTY_SI_RUN_COMMAND_AT_STARTUP=. ${(q)f}")
       fi
-      if [[ -n $title && -n ${open_tab[$title]} ]]; then
-        kitty @ launch --type=window --match ${open_tab[$title]} --keep-focus $opts >/dev/null || { failed=1; continue }
+      if [[ -n ${open_tab[$key]} ]]; then
+        kitty @ launch --type=window --match ${open_tab[$key]} --keep-focus $opts >/dev/null || { failed=1; continue }
       else
-        new=$(kitty @ launch --type=tab --tab-title $title --location=by-title --keep-focus $opts) || { failed=1; continue }
-        [[ -n $title ]] && open_tab[$title]=window_id:$new
+        local -a targs=(--type=tab)
+        [[ -n $title ]] && targs+=(--tab-title $title)
+        new=$(kitty @ launch $targs --location=by-title --keep-focus $opts) || { failed=1; continue }
+        open_tab[$key]=window_id:$new
         [[ -n $layout ]] && kitty @ goto-layout --match window_id:$new $layout >/dev/null
       fi
       n+=1

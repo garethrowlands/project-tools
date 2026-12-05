@@ -28,7 +28,11 @@ fi
 return 0' >| $T/bin/kitty
 print -r -- '#!/bin/zsh
 return 0' >| $T/bin/ps
-chmod +x $T/bin/kitty $T/bin/ps
+# claude: `agents --json` lists $T/agents.json for ~/.claude
+print -r -- '#!/bin/zsh
+[[ "$1 $2" == "agents --json" && -f '$T'/agents.json ]] && cat '$T'/agents.json
+return 0' >| $T/bin/claude
+chmod +x $T/bin/kitty $T/bin/ps $T/bin/claude
 
 # window ID CWD [VAR=VALUE...] — one window's `kitty @ ls` entry
 window() {
@@ -69,7 +73,16 @@ reset_fixture() {
   write_ls "$(tab 1 mixed $W11 $W12)" "$(tab 2 home $W13)" "$(tab 3 w $W14)"
   print -r -- "$SAVED" >| $T/saved.session
   rm -f $T/kitty.calls $T/launch.fails $T/next.id $H/.config/project-tools/work-roots
-  rm -rf $H/.config/kitty/sessions $H/.cache/project-tools/focus
+  rm -rf $H/.config/kitty/sessions $H/.cache/project-tools/focus $H/.claude $T/agents.json
+}
+# make_claude ID — window ID's foreground process is claude (pid 100 + ID)
+make_claude() {
+  jq --argjson id $1 '(.[].tabs[].windows[] | select(.id == $id) | .foreground_processes) = [{pid: (100 + $id), cwd: "/", cmdline: ["/usr/local/bin/claude"]}]' $T/ls.json >| $T/ls.tmp && mv $T/ls.tmp $T/ls.json
+}
+# agent_for ID SESSION — `claude agents --json` (config dir ~/.claude) knows window ID's claude
+agent_for() {
+  mkdir -p $H/.claude && touch $H/.claude/.claude.json
+  jq -n --argjson pid $(( 100 + $1 )) --arg sid $2 '[{pid: $pid, sessionId: $sid, status: "idle"}]' >| $T/agents.json
 }
 # only_window ID — `kitty @ ls` lists just that window (and 12, where focus runs)
 only_window() {
@@ -139,5 +152,30 @@ is 'restore: file renamed'                "$([[ -e $P.restored && ! -e $P ]] && 
 is 'restore: nothing saved'               "$(reset_fixture; run personal | tail -1)" "no saved personal windows"
 is 'restore: launch fails, file kept'     "$(reset_fixture; put_personal; fail_launch; run personal 2>&1 >/dev/null | tail -1; [[ -e $P ]] && echo kept)" "could not restore all windows; $P kept
 kept"
+
+# A Claude that save-session could not give a --resume is not closed silently.
+is 'claude not resumable: refused'        "$(reset_fixture; make_claude 14; run personal 2>&1 >/dev/null; echo $?)" 'cannot resume the Claude in: w: Fix "the" thing — use --force to close it anyway
+2'
+is 'claude not resumable: nothing closed' "$(grep -c close-window $T/kitty.calls) $([[ -e $W ]] && echo file || echo nofile)" "0 nofile"
+is 'claude not resumable: --force closes' "$(run --force personal >/dev/null 2>&1; grep -c 'close-window --match id:14$' $T/kitty.calls)" 1
+is 'claude resumable: put away'           "$(reset_fixture; make_claude 14; agent_for 14 sid-14; run personal >/dev/null 2>&1; echo $? $(grep -c 'close-window --match id:14$' $T/kitty.calls) $(grep -c 'resume sid-14' $W))" "0 1 1"
+
+# A tab saved without a title (a bare new_tab line) comes back as one tab.
+is 'restore: untitled tab, one tab'       "$(reset_fixture; mkdir -p ${P:h}; print -r -- "new_tab
+layout stack
+cd /p/u
+launch 'kitty-unserialize-data={\"id\": 31}'
+launch 'kitty-unserialize-data={\"id\": 32}'" >| $P; run personal >/dev/null; launches | grep -c -- '--type=tab')" 1
+is 'restore: untitled tab, no stray title' "$(launches | grep -c -- '--tab-title --location')" 0
+is 'restore: untitled tab, second joins'  "$(launches | grep -c -- '--type=window --match window_id:')" 1
+
+# A hand-written session file: `launch --cwd ~/notes` (a space, and ~).
+is 'restore: --cwd VALUE and ~'           "$(reset_fixture; mkdir -p ${P:h}; print -r -- 'new_tab personal
+layout grid
+launch --cwd ~/
+
+new_tab background-personal
+layout grid
+launch --cwd ~/notes' >| $P; run personal >/dev/null; launches | grep -o -- '--cwd=[^ ]*' | tr '\n' ' ')" "--cwd=$H/ --cwd=$H/notes "
 
 exit $fail
