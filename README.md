@@ -172,6 +172,33 @@ ln -s $PWD/zsh/bin/note ~/.local/bin/note
 
 ---
 
+## `remote-claude`
+
+Claude Code background sessions on the WSL laptop `demi`, from the Mac.
+
+```zsh
+remote-claude                      # fzf picker; Enter attaches
+remote-claude ls [--json]
+remote-claude new [-p PROJECT] [-n NAME] [-w] [--no-window] [BRIEF]
+remote-claude attach NAME
+remote-claude logs NAME
+remote-claude rm NAME
+```
+
+- The host is `$REMOTE_CLAUDE_HOST` (default `demi`), reached by ssh over Tailscale
+- `new` starts `claude --bg --remote-control` in PROJECT (default the repo here) at the same path under the laptop's `$HOME`; `-n` names it, `-w` puts it in a worktree of that name (needs `-n`), BRIEF is its first prompt. Then attaches unless `--no-window`
+- `attach` opens a kitty window on the session in its project's tab; Ctrl+Z detaches (the session keeps running), ← opens the laptop's agent view
+- Exit 3: Tailscale wants a fresh login (URL printed); exit 2: demi isn't answering (`caffeinate start` on demi keeps it awake on AC power)
+- Details: `docs/ide-tools.md`
+
+### Installation
+
+```zsh
+ln -s $PWD/zsh/bin/remote-claude ~/.local/bin/remote-claude
+```
+
+---
+
 ## kitty link handling
 
 Clicking a file or directory link (e.g. from `eza --hyperlink`) opens it in a TUI instead of a GUI app; clicking a directory `cd`s the shell in that pane.
