@@ -51,3 +51,64 @@ _rc_ssh() {
   rm -f "$err"
   return rc
 }
+
+# prints the Mac path for a laptop session's cwd: a worktree under
+# .claude/worktrees/ maps to its repo, and LAPTOP_HOME to $HOME; a cwd outside
+# LAPTOP_HOME is printed unchanged
+_rc_local_path() {  # LAPTOP_CWD LAPTOP_HOME
+  local cwd=${1%/.claude/worktrees/*} home=$2
+  if [[ $cwd == $home || $cwd == $home/* ]]; then
+    cwd=$HOME${cwd#$home}
+  fi
+  print -r -- "$cwd"
+}
+
+# prints one TSV line per session in JSON (`claude agents --json --all`):
+# id (- for interactive), name, state, kind, Mac project path, project label.
+# A background session with no pid has exited; one blocked but idle is waiting
+# for its first prompt; an interactive one has only a status. Needs project.zsh.
+_rc_rows() {  # JSON LAPTOP_HOME
+  local id name state kind cwd dir
+  jq -r '.[] |
+    (if .kind == "background" and .pid == null then "exited"
+     elif .state == "blocked" and .status == "idle" then "idle"
+     elif .kind == "interactive" and .state == null then
+       ({busy: "working", waiting: "blocked"}[.status // ""] // "idle")
+     else .state // "idle" end) as $state |
+    [.id // "-", .name // "", $state, .kind // "", .cwd // ""] | @tsv' <<< "$1" |
+  while IFS=$'\t' read -r id name state kind cwd; do
+    dir=$(_rc_local_path "$cwd" "$2")
+    print -r -- "$id"$'\t'"$name"$'\t'"$state"$'\t'"$kind"$'\t'"$dir"$'\t'"$(_project_tab_name "$dir")"
+  done
+}
+
+# prints the id of the one session in JSON whose id or name is QUERY or, without
+# --exact, whose name starts with QUERY (an exact name wins over prefixes).
+# Otherwise exits 1 saying why on stderr; interactive sessions (no id) never match.
+_rc_resolve() {  # JSON QUERY [--exact]
+  local q=$2 prefix=true interactive
+  local -a hits
+  [[ ${3:-} == --exact ]] && prefix=false
+  hits=( ${(f)"$(jq -r --arg q "$q" --argjson prefix $prefix '
+    [.[] | select(.id != null)] |
+    map(select(.id == $q or .name == $q)) as $exact |
+    if ($exact | length) > 0 then $exact
+    elif $prefix then map(select(.name // "" | startswith($q)))
+    else [] end | .[] | "\(.id)\t\(.name)"' <<< "$1")"} )
+  if (( ${#hits} == 1 )); then
+    print -r -- "${hits[1]%%$'\t'*}"
+    return 0
+  fi
+  if (( ${#hits} > 1 )); then
+    print -ru2 -- "'$q' matches several sessions:"
+    print -rlu2 -- "${hits[@]#*$'\t'}"
+    return 1
+  fi
+  interactive=$(jq -r --arg q "$q" 'first(.[] | select(.id == null and .name == $q) | .name) // empty' <<< "$1")
+  if [[ -n $interactive ]]; then
+    print -ru2 -- "$interactive is an interactive session; attach it where it was started"
+  else
+    print -ru2 -- "no session matching '$q'"
+  fi
+  return 1
+}
