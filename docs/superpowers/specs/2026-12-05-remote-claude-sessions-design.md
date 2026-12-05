@@ -63,6 +63,41 @@ define a job of our own.
   used only when its local foreground process is `claude`; for a `kitten ssh`
   window it is `kitten`/`ssh`, so titles need code changes (state does not).
 
+### Probe results (2026-12-05, Claude Code 2.1.337, kitty 0.51.1)
+
+Fixture: `zsh/functions/remote-claude-fixtures/agents-all.json` (the probe
+sessions' entries from `claude agents --json --all`).
+
+- **(a) Remote Control name:** `claude --bg --remote-control -n NAME` appears in
+  the Mac's `ListAgents` as `NAME` (kind "Remote Control"). `-n` is the flag.
+- **(b) Exited sessions:** `--all` lists them with `id`, `cwd`, `kind`,
+  `startedAt`, `sessionId`, `name` and `state` (`done` for one stopped after
+  finishing), but **no `pid` and no `status`**. Exited = background entry with no
+  `pid`. Live background entries always have `pid` and `status`.
+- **(c) Waiting for its first prompt vs blocked:** both have `state: "blocked"`,
+  but `status` differs: `"idle"` while waiting for a first prompt, `"waiting"`
+  when blocked on a question (`AskUserQuestion`; shown as `requires_action` in
+  `ListAgents`). So `blocked` + `status: "idle"` shows as idle. Working is
+  `status: "busy"`; a finished live session is `status: "idle"`, `state: "done"`.
+  Interactive entries have `status` but no `id` and no `state`.
+- **(d) Forwarding:** `kitten ssh --kitten forward_remote_control=no -t demi …`
+  leaves `KITTY_LISTEN_ON` unset on the laptop despite
+  `forward_remote_control yes` in `~/.config/kitty/ssh.conf` (with `=yes` it is
+  `tcp:localhost:…`). The override works; no second host alias is needed.
+- **(e) Tailscale check message:** not observed: the check didn't trigger
+  during probing. `_rc_ssh` watches stderr as planned; to be confirmed the next
+  time the check fires.
+- **(f) Titles:** an attached window (`kitten ssh … claude attach <id>`, no
+  `--title`) gets Claude's title as its window title (`kitten @ ls` `title` was
+  the session's name), so `child_title` works through `kitten ssh` and no `demi:
+  NAME` fallback is needed. The `--var=remote_claude=<id>` user var and OSC 7501
+  `agent_state` both appear on the window.
+- `kitten ssh` joins its command words with spaces, and the remote shell parses
+  them again, exactly as `ssh` does: `kitten ssh -t demi bash -lc 'cd X && claude'`
+  runs `claude` outside the login shell (`command not found`). The `bash -lc`
+  script must be passed as one quoted word (`_rc_q`) for `kitten ssh` too.
+- `claude rm` on a `-w` session removes its worktree.
+
 ## Goals
 
 1. Start a Claude session on the laptop from the Mac, in a project, optionally

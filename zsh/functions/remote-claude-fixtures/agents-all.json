@@ -1,0 +1,65 @@
+[
+  {
+    "pid": 85193,
+    "id": "0902624f",
+    "cwd": "/home/gareth/github.com/garethrowlands/project-tools",
+    "kind": "background",
+    "startedAt": 1796496742043,
+    "sessionId": "0902624f-3b07-471c-8d68-7c46641f4a54",
+    "name": "probe-work",
+    "status": "busy",
+    "state": "working"
+  },
+  {
+    "pid": 85194,
+    "id": "0c61ee1a",
+    "cwd": "/home/gareth/github.com/garethrowlands/project-tools",
+    "kind": "background",
+    "startedAt": 1796496742197,
+    "sessionId": "0c61ee1a-03f5-4b50-a0e8-38b542877120",
+    "name": "probe-wait",
+    "status": "idle",
+    "state": "blocked"
+  },
+  {
+    "id": "c88f0b44",
+    "cwd": "/home/gareth/github.com/garethrowlands/project-tools",
+    "kind": "background",
+    "startedAt": 1796496743034,
+    "sessionId": "c88f0b44-9ada-44e1-bd04-9a6696686f1b",
+    "name": "probe-exit",
+    "state": "done"
+  },
+  {
+    "pid": 85258,
+    "id": "69112a11",
+    "cwd": "/home/gareth/github.com/garethrowlands/project-tools/.claude/worktrees/probe-wt",
+    "kind": "background",
+    "startedAt": 1796496743932,
+    "sessionId": "69112a11-22a2-4bce-a2b9-48c92dbcb6a9",
+    "name": "probe-wt",
+    "status": "idle",
+    "state": "done"
+  },
+  {
+    "pid": 85473,
+    "id": "c19a2117",
+    "cwd": "/home/gareth/github.com/garethrowlands/project-tools",
+    "kind": "background",
+    "startedAt": 1796496766715,
+    "sessionId": "c19a2117-463c-4e36-942b-01cc122f0729",
+    "name": "probe-ask",
+    "status": "waiting",
+    "waitingFor": "input needed",
+    "state": "blocked"
+  },
+  {
+    "pid": 86362,
+    "cwd": "/home/gareth/github.com/garethrowlands/project-tools",
+    "kind": "interactive",
+    "startedAt": 1796496787667,
+    "sessionId": "e5ad1fd3-8cfc-47c8-98e9-0667726bc897",
+    "name": "probe-int",
+    "status": "idle"
+  }
+]
