@@ -53,16 +53,16 @@ agent() {
 }
 
 # windows ACTIVE_ID SPEC... — writes `kitty @ ls` for one focused OS window with
-# one tab "proj"; each SPEC is ID:PROC:CWD_BASENAME:AGENT_STATE[:AGENT_TITLE[:AGENT_HINT]] (pid is
-# 100 + ID, an empty AGENT_STATE means no user var, and AGENT_TITLE and AGENT_HINT, if
-# there, are the window's agent_title and agent_hint user vars; no colons in them). ACTIVE_ID is the window next-agent's
+# one tab "proj"; each SPEC is ID:PROC:CWD_BASENAME:AGENT_STATE[:AGENT_TITLE[:AGENT_HINT[:REMOTE_CLAUDE]]] (pid is
+# 100 + ID, an empty AGENT_STATE means no user var, and AGENT_TITLE, AGENT_HINT and REMOTE_CLAUDE, if
+# there, are the window's agent_title, agent_hint and remote_claude user vars; no colons in them). ACTIVE_ID is the window next-agent's
 # overlay covers; the overlay itself (id 99, is_self) is the tab's active window.
 windows() {
   local active=$1; shift
   print -rl -- "$@" | jq -R --argjson active $active '
     split(":") | (.[0] | tonumber) as $id |
     {id: $id, title: "t", is_self: false, is_focused: false, is_active: false,
-     user_vars: ((if .[3] == "" then {} else {agent_state: .[3]} end) + (if (.[4] // "") == "" then {} else {agent_title: .[4]} end) + (if (.[5] // "") == "" then {} else {agent_hint: .[5]} end)),
+     user_vars: ((if .[3] == "" then {} else {agent_state: .[3]} end) + (if (.[4] // "") == "" then {} else {agent_title: .[4]} end) + (if (.[5] // "") == "" then {} else {agent_hint: .[5]} end) + (if (.[6] // "") == "" then {} else {remote_claude: .[6]} end)),
      foreground_processes: [{pid: (100 + $id), cwd: "/p/\(.[2])", cmdline: ["/usr/local/bin/\(.[1])"]}]}
   ' | jq -s '. + [{id: 99, title: "next-agent", is_self: true, is_focused: true, is_active: true, user_vars: {},
                    foreground_processes: [{pid: 199, cwd: "/p", cmdline: ["zsh"]}]}] |
@@ -120,6 +120,14 @@ is 'agent_title is the name, with the state marker'      "$(row 11)" '  ! fluent
 is 'no agent_title is just claude'                  "$(row 12)" '  … claude l'
 is 'agent_title names a blocked window too'          "$(row 9)"  '  ! Named by me i'
 is 'agent_title on a window not running claude is stale' "$(row 13)" '    zsh m'
+
+# --- window-list: a window attached to a remote Claude session (remote-claude
+# attach) runs kitten here, and is marked by the remote_claude user var ---
+
+windows 7 15:kitten:o:working:'Fix tabs'::ab12 16:kitten:p::'stale title'
+LIST=$(list 7)
+is 'a remote_claude window is named by its agent_title'  "$(row 15)" '  … Fix tabs o'
+is 'a kitten window without the var is just kitten'      "$(row 16)" '    kitten p'
 
 # --- window-list: agent_hint (from an older watcher) is not shown ---
 
@@ -189,6 +197,12 @@ LIST=$(list 7)
 is 'an untitled tab is headed by its project'    "$(row tab:1 | sed 's/ ─*$//')" 'shop-api'
 HOME=$T/home PATH=$T/bin:$PATH zsh -f $ROOT/zsh/bin/window-list $T/closed $T/order close 1
 is 'a closed window keeps its tab'"'"'s project' "$(cut -f4 $T/closed)" 'shop-api'
+: >| $T/closed
+
+# a remote_claude window's closed row says claude too, as its live row's name would
+windows 7 15:kitten:o:working:'Fix tabs'::ab12
+HOME=$T/home PATH=$T/bin:$PATH zsh -f $ROOT/zsh/bin/window-list $T/closed $T/order close 15
+is 'a closed remote_claude window is a claude window' "$(cut -f2 $T/closed | sed $'s/\033\\[[0-9;]*m//g; s/  */ /g')" ' claude o'
 : >| $T/closed
 
 windows 1 11:claude:k:unknown 12:claude:l:working

@@ -841,6 +841,18 @@ fw.poll(boss)
 check('hint: a left-over agent_hint is cleared', 'agent_hint' not in t4.user_vars and t4.user_vars.get('agent_title') == 'Named', t4.user_vars)
 check('title: closed windows are forgotten', set(fw.published_title) <= {34}, fw.published_title)
 
+# a window attached to a Claude session on another machine (`remote-claude
+# attach`) runs `kitten ssh` here, and is marked by the remote_claude user var
+t5 = AgentWindow(35, 535, proc='kitten')
+t5.user_vars['remote_claude'] = 'ab12'
+t5.child_title = '✳ Fix tabs'
+t6 = AgentWindow(36, 536, proc='kitten')
+t6.child_title = '✳ Fix tabs'
+boss.all_windows = [t5, t6]
+fw.poll(boss)
+check('title: a remote_claude window publishes its title', t5.user_vars.get('agent_title') == 'Fix tabs', t5.user_vars)
+check('title: a kitten window without the var gets none', 'agent_title' not in t6.user_vars, t6.user_vars)
+
 # the notification says the tab's own name, if it has one, then the directory
 boss = AgentBoss(t4)
 fw.notify(boss, t4, 'done')

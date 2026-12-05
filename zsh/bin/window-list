@@ -80,7 +80,7 @@ if [[ $3 == close ]]; then
   row=$(kitty @ ls 2>/dev/null | jq -r --argjson wid "$window_id" '
     .[].tabs[] | . as $tab | .windows[] | select(.id == $wid) | . as $w |
     [($tab.id | tostring), '"$_window_list_tab_jq"', ($w.foreground_processes[0].cwd // $w.title // ""),
-     ($w.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last)
+     (if ($w.user_vars.remote_claude // "") != "" then "claude" else ($w.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last) end)
     ] | map(if . == "" then "-" else . end) | join("\t")
   ')
   if [[ -n "$row" ]]; then
@@ -110,7 +110,7 @@ live_list=$(
     .[].tabs[] | . as $tab | .windows[] | select(.is_self | not) | . as $w |
     [($w.id | tostring), ($tab.id | tostring), '"$_window_list_tab_jq"',
      ($w.foreground_processes[0].cwd // $w.title // ""),
-     ($w.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last),
+     (if ($w.user_vars.remote_claude // "") != "" then "claude" else ($w.foreground_processes[-1].cmdline[0] // "" | ltrimstr("-") | split("/") | last) end),
      ($w.user_vars.agent_state // "-"),
      (if $w.needs_attention then "1" else "-" end),
      ($w.user_vars.agent_title // "-")

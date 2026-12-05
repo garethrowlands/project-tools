@@ -255,6 +255,13 @@ def claude_pid(window: Any) -> int:
         return 0
 
 
+def is_claude_window(window: Any) -> bool:
+    """Whether the window runs Claude Code: here (`claude_pid`), or on another
+    machine through `kitten ssh` (`remote-claude attach` marks those with the
+    remote_claude user var), where Claude's title still reaches child_title."""
+    return claude_pid(window) != 0 or bool(window.user_vars.get('remote_claude'))
+
+
 def status_state(records: Any) -> str:
     """The agent state in a window's program status records (a list of dicts
     with `app` and `state`), the most pressing one of Claude Code's, or ''.
@@ -380,7 +387,7 @@ def refresh(boss: Any, window: Any, looked_at: bool) -> None:
     # `claudek`), which claude may not replace: that is no session title
     if raw.strip() == str(getattr(window, 'last_cmd_cmdline', '') or '').strip():
         raw = ''
-    title = clean_title(raw) if claude_pid(window) else ''
+    title = clean_title(raw) if is_claude_window(window) else ''
     state_changed = state != published.get(window.id, '')
     # None for a window not seen before, so its title is checked even if it is '':
     # a var left by an older copy of this watcher may still be there
