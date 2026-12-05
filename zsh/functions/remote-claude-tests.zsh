@@ -113,7 +113,7 @@ _assert_eq "$(<$_zt/out)" "/opt/x" "path: outside the laptop home is unchanged"
 _pt=$_home/github.com/garethrowlands/project-tools
 _lib_run '_rc_rows "$(<$2)" /home/gareth' "$_fixture"
 _assert_eq "$(<$_zt/out)" "0902624f	probe-work	working	background	$_pt	project-tools
-0c61ee1a	probe-wait	idle	background	$_pt	project-tools
+0c61ee1a	probe-wait	blocked	background	$_pt	project-tools
 c88f0b44	probe-exit	exited	background	$_pt	project-tools
 69112a11	probe-wt	done	background	$_pt	project-tools
 c19a2117	probe-ask	blocked	background	$_pt	project-tools
@@ -191,8 +191,8 @@ _assert_eq "$(<$_zt/out)" "$_home" "path: the laptop home itself maps to HOME"
 _rc=${0:A:h}/../bin/remote-claude
 mkdir -p "$_zt/sbin"
 # fake ssh: unquotes the `bash -lc '<script>'` it is given, records the script, and
-# answers the fetch with /home/gareth and $FAKE_JSON (default the fixture), unless
-# $FAKE_FETCH_RC is set; any other script prints $FAKE_OUT / $FAKE_ERR and exits $FAKE_RC
+# answers the fetch with /home/gareth and $FAKE_JSON (default the fixture) — the
+# first fetch with $FAKE_JSON_FIRST if that is set — unless $FAKE_FETCH_RC is set; any other script prints $FAKE_OUT / $FAKE_ERR and exits $FAKE_RC
 print -r -- '#!/bin/sh
 for a; do last=$a; done
 eval "set -- $last"
@@ -201,6 +201,10 @@ case "$3" in
   *"agents --json --all"*)
     [ -n "$FAKE_FETCH_ERR" ] && printf "%s\n" "$FAKE_FETCH_ERR" >&2
     [ -n "$FAKE_FETCH_RC" ] && exit "$FAKE_FETCH_RC"
+    if [ -n "$FAKE_JSON_FIRST" ] && [ ! -e '"$_zt"'/fetched ]; then
+      : > '"$_zt"'/fetched
+      printf "%s\n" /home/gareth; cat "$FAKE_JSON_FIRST"; exit 0
+    fi
     printf "%s\n" /home/gareth; cat "${FAKE_JSON:-'"$_fixture"'}" ;;
   *)
     [ -n "$FAKE_EXEC" ] && exec bash -lc "$3"
@@ -242,7 +246,8 @@ chmod +x "$_zt/sbin/"*
 # (in $_cwd if set, with $_sssh for the ssh program if set; kitten calls in $_zt/kitten,
 # the fake claude's argv in $_zt/argv)
 _srun() {
-  : > "$_zt/scripts"; : > "$_zt/kitten"; : > "$_zt/argv"; rm -f "$_zt/pwd" "$_zt/fzf-ran"
+  : > "$_zt/scripts"; : > "$_zt/kitten"; : > "$_zt/argv"; : > "$_zt/sleeps"
+  rm -f "$_zt/pwd" "$_zt/fzf-ran" "$_zt/fetched"
   ( cd "${_cwd:-.}" &&
     HOME=$_home KITTY_LISTEN_ON= PATH="$_zt/sbin:$PATH" REMOTE_CLAUDE_SSH=${_sssh:-$_zt/sbin/ssh} \
       zsh -f "$_rc" "$@" > "$_zt/out" 2> "$_zt/err" < /dev/null )
@@ -259,6 +264,7 @@ _assert_eq "$(wc -l < $_zt/out | tr -d ' ')" 6 "ls: a row per session"
 [[ $(_line probe-exit) == $'\033[2m◦\033[0m'* ]] && _pass "ls: the exited row starts with a dim ◦" || _fail "ls: exited row: $(_line probe-exit)"
 [[ $(_line probe-work) == $'\033[33m…\033[0m'* ]] && _pass "ls: the working row starts with …" || _fail "ls: working row: $(_line probe-work)"
 _assert_contains "$(_line probe-int)" interactive "ls: the interactive row says interactive"
+[[ $(_line probe-wait) == $'\033[1;31m!\033[0m'* ]] && _pass "ls: a blocked session with status idle also starts with the red !" || _fail "ls: blocked+idle row: $(_line probe-wait | od -c | head -2)"
 _assert_not_contains "$(<$_zt/out)" background "ls: background kind is omitted"
 _assert_contains "$(_line probe-wt)" project-tools "ls: rows show the project label"
 _assert_not_contains "$(<$_zt/out)" "⇄" "ls: kitty not reachable: no attached marks"
@@ -396,6 +402,28 @@ _assert_contains "$(<$_zt/out)" "0902624f" "new: prints the id"
 _assert_contains "$(<$_zt/out)" "fix-tabs" "new: ... and the name"
 _assert_contains "$(<$_zt/kitten)" "--var=remote_claude=0902624f" "new: ... then attaches it"
 _assert_contains "$(<$_zt/kitten)" "forward_remote_control=no" "new: ... without forwarding"
+
+# right after `claude --bg`, agents --json lists the new session without a pid
+jq 'map(if .id == "0902624f" then del(.pid, .status) else . end)' "$_fixture" > "$_zt/nopid.json"
+FAKE_JSON_FIRST=$_zt/nopid.json _cwd=$_pt _srun new -n fix-tabs
+_assert_eq "$rc" 0 "new: a session listed at first without a pid: exits 0"
+_assert_contains "$(<$_zt/kitten)" "--var=remote_claude=0902624f" "new: ... and attaches it once it has one"
+_assert_eq "$(grep -c 'agents --json --all' $_zt/scripts)" 2 "new: ... after fetching again"
+_assert_eq "$(<$_zt/err)" "" "new: ... with nothing on stderr"
+
+# a fake sleep that records the 0.5 s steps and skips them, so the wait is quick
+mkdir -p "$_zt/fast"
+print -r -- '#!/bin/sh
+[ "$1" = 0.5 ] && { echo "$1" >> '"$_zt"'/sleeps; exit 0; }
+exec /bin/sleep "$@"' > "$_zt/fast/sleep"
+chmod +x "$_zt/fast/sleep"
+PATH=$_zt/fast:$PATH FAKE_JSON=$_zt/nopid.json _cwd=$_pt _srun new -n fix-tabs
+_assert_eq "$rc" 0 "new: a session that never gets a pid: exits 0 (it did start)"
+_assert_contains "$(<$_zt/err)" "started; attach with: remote-claude attach 0902624f" "new: ... saying how to attach it"
+_assert_eq "$(<$_zt/kitten)" "" "new: ... with no window"
+_assert_contains "$(<$_zt/out)" "0902624f" "new: ... after printing the id"
+_assert_eq "$(grep -c . $_zt/sleeps)" 20 "new: ... after waiting about 10 s in 0.5 s steps"
+_assert_eq "$(grep -c 'agents --json --all' $_zt/scripts)" 21 "new: ... fetching after each step"
 
 _cwd=$_pt _srun new -n fix-tabs -w
 printf '%s\0' --bg --remote-control -n fix-tabs -w fix-tabs > "$_zt/want"

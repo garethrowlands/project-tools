@@ -77,9 +77,13 @@ sessions' entries from `claude agents --json --all`).
 - **(c) Waiting for its first prompt vs blocked:** both have `state: "blocked"`,
   but `status` differs: `"idle"` while waiting for a first prompt, `"waiting"`
   when blocked on a question (`AskUserQuestion`; shown as `requires_action` in
-  `ListAgents`). So `blocked` + `status: "idle"` shows as idle. Working is
-  `status: "busy"`; a finished live session is `status: "idle"`, `state: "done"`.
-  Interactive entries have `status` but no `id` and no `state`.
+  `ListAgents`). Working is `status: "busy"`; a finished live session is usually
+  `status: "idle"`, `state: "done"`. Interactive entries have `status` but no `id`
+  and no `state`. *Corrected after the live run:* `blocked` + `status: "idle"` is
+  ambiguous: a session that finished its turn with a reply asking you to act
+  (e.g. "push failed, please log in") reports it too. The two can't be told
+  apart, so `blocked` always shows `!`, whatever the status; a session waiting
+  for its first prompt shows `!` like one that needs you.
 - **(d) Forwarding:** `kitten ssh --kitten forward_remote_control=no -t demi …`
   leaves `KITTY_LISTEN_ON` unset on the laptop despite
   `forward_remote_control yes` in `~/.config/kitty/ssh.conf` (with `=yes` it is
@@ -97,6 +101,34 @@ sessions' entries from `claude agents --json --all`).
   runs `claude` outside the login shell (`command not found`). The `bash -lc`
   script must be passed as one quoted word (`_rc_q`) for `kitten ssh` too.
 - `claude rm` on a `-w` session removes its worktree.
+
+### Live run (2026-12-05)
+
+- `remote-claude new -n live-check "<brief: branch, file, commit, push, reply
+  done>"` started the session. The session put itself in a worktree
+  (`.claude/worktrees/live-check`) without `-w`; the mapping put its window in
+  the project-tools tab.
+- `new`'s auto-attach first refused the session as exited: right after
+  `claude --bg` returns, `claude agents --json --all` lists the new session
+  without a `pid` for a moment. Fixed: `new` re-fetches (up to about 10 s, in
+  0.5 s steps) until the session has a `pid`, then attaches; if it never does,
+  it prints `started; attach with: remote-claude attach <id>` and exits 0.
+- The attached window was titled "live-check" and its tab marker followed the
+  state. Closing the window at once left the session working; it finished
+  unattended.
+- **The push failed.** demi has no GitHub credentials (origin is HTTPS, `gh` is
+  not logged in) and no git identity: the session committed with `-c user.name`
+  / `-c user.email` taken from the repo's history, without changing config. So
+  "done" in `ls` does not mean "pushed". This is the first laptop-reliability
+  item: GitHub auth (e.g. `gh auth login` + `gh auth setup-git`) and
+  `git config user.name/email` on demi.
+- When it finished, `agents --json` showed `state: "blocked"`, `status: "idle"`
+  (its reply asked the user to act) while the window's OSC 7501 marker showed
+  done. Hence the correction to (c).
+- Attach by prefix worked; Ctrl+Z detached and the window closed by itself.
+  `rm` refused a prefix; `rm` by exact name was refused by `claude rm` (1
+  unpushed commit) and its message passed through. Afterwards the session was
+  listed as exited (◦).
 
 ## Goals
 
@@ -191,9 +223,8 @@ basename.
   session (matched by id) is already open, focus it instead.
 - **`remote-claude ls [--json]`** runs `claude agents --json --all` on the laptop
   and prints one row per session: state marker in the picker's style (`!` blocked,
-  `✗` error, `✓` done, `…` working, blank idle; `blocked` is shown as blocked unless
-  a field is found that tells "waiting for its first prompt" apart, in which case
-  that one shows idle), a distinct dim marker for an exited session, name, project
+  `✗` error, `✓` done, `…` working, blank idle; `blocked` is always shown as
+  blocked: see probe result (c)), a distinct dim marker for an exited session, name, project
   (mapping above), kind, and whether a local window is attached.
 - **`remote-claude`** (no args) is an fzf picker over `ls`; Enter attaches.
 - **Name resolution:** `attach` and `logs` accept a name, a unique prefix of one,

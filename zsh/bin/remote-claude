@@ -15,10 +15,12 @@
 # repo here; the laptop's copy is at the same place under its $HOME (exit 4 if it
 # isn't there; nothing is cloned). -n names it (and its Remote Control entry), -w
 # puts it in a worktree of that name, BRIEF is its first prompt. It prints the id and
-# name, then attaches it unless --no-window.
+# name, then attaches it unless --no-window, once the session is listed with a pid
+# (up to about 10 s; if it never is, it says how to attach it and exits 0).
 # ls lists every session there (`claude agents --json --all`), one a line: its state
-# marker (as the window picker draws them; a dim ◦ for one that has exited), name,
-# project (the Mac project the session's directory maps to, a worktree to its repo)
+# marker (as the window picker draws them, `!` for any blocked session, one waiting
+# for its first prompt too, like one that needs you; a dim ◦ for one that has
+# exited), name, project (the Mac project the session's directory maps to, a worktree to its repo)
 # and kind (interactive sessions say so), with ⇄ when a kitty window here has it
 # attached. --json prints claude's JSON unchanged.
 # rm removes a session (`claude rm`, which refuses one with unpushed work) by its
@@ -251,7 +253,19 @@ _rc_new() {
   print -r -- "name:           $sname"
   print -r -- "remote control: $sname"
   (( window )) || return 0
+  # agents --json lists a session just started without a pid for a moment, which
+  # would read as exited: wait (about 10 s, in 0.5 s steps) until it has one
+  local live='any(.[]; .id == $id and .pid != null)'
   _rc_fetch
+  repeat 20; do
+    jq -e --arg id "$id" "$live" <<< "$rc_json" > /dev/null 2>&1 && break
+    sleep 0.5
+    _rc_fetch
+  done
+  if ! jq -e --arg id "$id" "$live" <<< "$rc_json" > /dev/null 2>&1; then
+    print -ru2 -- "started; attach with: remote-claude attach $id"
+    exit 0
+  fi
   _rc_attach_id "$id"
 }
 

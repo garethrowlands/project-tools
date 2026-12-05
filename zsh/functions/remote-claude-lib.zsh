@@ -65,14 +65,15 @@ _rc_local_path() {  # LAPTOP_CWD LAPTOP_HOME
 
 # prints one TSV line per session in JSON (`claude agents --json --all`):
 # id (- for interactive), name, state, kind, Mac project path, project label.
-# A background session with no pid has exited; one blocked but idle is waiting
-# for its first prompt; an interactive one has only a status. Exits non-zero
+# A background session with no pid has exited; blocked is blocked whatever the
+# status (blocked + idle is a session waiting for its first prompt, or one that
+# finished and asked you to act: the two can't be told apart); an interactive one
+# has only a status. Exits non-zero
 # if JSON doesn't parse. Needs project.zsh.
 _rc_rows() {  # JSON LAPTOP_HOME
   local id name state kind cwd dir tsv
   tsv=$(jq -r '.[] |
     (if .kind == "background" and .pid == null then "exited"
-     elif .state == "blocked" and .status == "idle" then "idle"
      elif .kind == "interactive" and .state == null then
        ({busy: "working", waiting: "blocked"}[.status // ""] // "idle")
      else .state // "idle" end) as $state |
