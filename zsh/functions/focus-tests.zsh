@@ -108,4 +108,36 @@ is 'focus: self of the kind stays'        "$(reset_fixture; KITTY_WINDOW_ID=11 H
 0"
 is 'focus: nothing to put away'           "$(reset_fixture; only_window 13; run personal | head -1)" "no work windows open"
 
+# Restore: personal.kitty-session, as save-session writes it. Tab "mixed" is
+# still open (id 1); "newone" isn't. 21 is a claude to resume, 23 an overlay.
+P=$H/.config/kitty/sessions/personal.kitty-session
+put_personal() {
+  mkdir -p ${P:h}
+  print -r -- 'new_tab mixed
+layout tall
+cd /p/x
+launch '\''kitty-unserialize-data={"id":21,"cmd_at_shell_startup":"setopt aliases; eval \"claude --resume sid-9 <$TTY >$TTY 2>&1\""}'\'' '\''--var=agent_title=Say "hi" there'\'' --title=t21
+new_tab newone
+layout stack
+launch '\''kitty-unserialize-data={"id": 22}'\'' --cwd=/p/y --title=t22
+launch '\''kitty-unserialize-data={"id": 23}'\'' --type=overlay save-session
+focus_tab 0' >| $P
+}
+fail_launch() { touch $T/launch.fails }
+launches() { grep '^@ launch' $T/kitty.calls }
+is 'restore: brings them back'            "$(reset_fixture; put_personal; run personal | tail -1)" "brought back 2 personal windows from $P"
+is 'restore: into the open tab, by id'    "$(launches | grep -c -- '--type=window --match id:1 ')" 1
+is 'restore: new tab, by title'           "$(launches | grep -c -- '--type=tab --tab-title newone --location=by-title')" 1
+is 'restore: new tab gets its layout'     "$(grep -c '^@ goto-layout --match window_id:[0-9]* stack$' $T/kitty.calls)" 1
+is 'restore: cd line gives the cwd'       "$(launches | grep -c -- '--cwd=/p/x')" 1
+is 'restore: --cwd wins'                  "$(launches | grep -c -- '--cwd=/p/y')" 1
+is 'restore: overlay not restored'        "$(launches | wc -l | tr -d ' ')" 2
+is 'restore: var with quotes intact'      "$(launches | grep -c -- '--var=agent_title=Say "hi" there')" 1
+is 'restore: startup via a file, no $'    "$(launches | grep -o 'KITTY_SI_RUN_COMMAND_AT_STARTUP=[^ ]* [^ ]*' | grep -c '\$')" 0
+is 'restore: the file holds the command'  "$(f=$(launches | grep -o 'KITTY_SI_RUN_COMMAND_AT_STARTUP=\. [^ ]*' | cut -d' ' -f2); grep -c 'claude --resume sid-9 <\$TTY' ${(Q)f:-/dev/null})" 1
+is 'restore: file renamed'                "$([[ -e $P.restored && ! -e $P ]] && echo yes)" yes
+is 'restore: nothing saved'               "$(reset_fixture; run personal | tail -1)" "no saved personal windows"
+is 'restore: launch fails, file kept'     "$(reset_fixture; put_personal; fail_launch; run personal 2>&1 >/dev/null | tail -1; [[ -e $P ]] && echo kept)" "could not restore all windows; $P kept
+kept"
+
 exit $fail

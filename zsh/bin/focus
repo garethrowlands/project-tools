@@ -114,3 +114,73 @@ else
   for id in $ids; do kitty @ close-window --match id:$id 2>/dev/null; done
   print -r -- "put away $#ids $away windows to $away_file"
 fi
+
+# Bring back the windows of the kind asked for, each opened by `kitty @ launch`
+# into the open tab of its tab's title, or a new tab (placed by title, as
+# switch-project does, with the saved layout). Not kitty's goto_session: in
+# kitty 0.51.1 it always makes new tabs, and does nothing while any window
+# created in that session is still open. A window's own startup command (its
+# Claude to resume, a command typed at its prompt) is run by kitty's shell
+# integration, from a file: kitty expands $ in a launch --env value.
+local restore_file=$sessions/$kind.kitty-session
+if [[ ! -s $restore_file ]]; then
+  print -r -- "no saved $kind windows"
+  exit 0
+fi
+
+local -A open_tab
+local tab_id tab_title
+kitty_ls=$(kitty @ ls 2>/dev/null) || { print -r -- "kitty not available" >&2; exit 1 }
+while IFS=$'\t' read -r tab_id tab_title; do
+  [[ -n $tab_title && -z ${open_tab[$tab_title]} ]] && open_tab[$tab_title]=id:$tab_id
+done < <(print -r -- $kitty_ls | jq -r '.[].tabs[] | [.id, .title] | @tsv')
+
+local run_dir=$HOME/.cache/project-tools/focus
+mkdir -p $run_dir || exit 1
+local line layout cdir data w cmd f new
+local -a words opts
+local -i n=0 failed=0 overlay
+title=
+while IFS= read -r line || [[ -n $line ]]; do
+  case $line in
+    (new_tab|new_tab\ *) title=${${line#new_tab}# }; layout=; cdir= ;;
+    (layout\ *) layout=${line#layout } ;;
+    (cd\ *) cdir=${line#cd } ;;
+    (launch\ *)
+      words=(${(Q)${(z)${line#launch }}})
+      data= cwd=$cdir overlay=0 opts=()
+      for w in $words; do
+        case $w in
+          (kitty-unserialize-data=*) data=${w#kitty-unserialize-data=} ;;
+          (--type=overlay) overlay=1 ;;
+          (--cwd=*) cwd=${w#--cwd=} ;;
+          (--var=*|--title=*) opts+=($w) ;;
+        esac
+      done
+      (( overlay )) && continue
+      [[ -n $cwd ]] && opts+=(--cwd=$cwd)
+      cmd=$(print -r -- ${data:-'{}'} | jq -r '.cmd_at_shell_startup // empty | if type == "array" then map(@sh) | join(" ") else . end' 2>/dev/null)
+      if [[ -n $cmd ]]; then
+        f=$(mktemp $run_dir/run.XXXXXX) || { failed=1; continue }
+        print -r -- $cmd >| $f
+        print -r -- "command rm -f -- ${(q)f}" >> $f
+        opts+=(--env "KITTY_SI_RUN_COMMAND_AT_STARTUP=. ${(q)f}")
+      fi
+      if [[ -n $title && -n ${open_tab[$title]} ]]; then
+        kitty @ launch --type=window --match ${open_tab[$title]} --keep-focus $opts >/dev/null || { failed=1; continue }
+      else
+        new=$(kitty @ launch --type=tab --tab-title $title --location=by-title --keep-focus $opts) || { failed=1; continue }
+        [[ -n $title ]] && open_tab[$title]=window_id:$new
+        [[ -n $layout ]] && kitty @ goto-layout --match window_id:$new $layout >/dev/null
+      fi
+      n+=1
+      ;;
+  esac
+done < $restore_file
+
+if (( failed )); then
+  print -r -- "could not restore all windows; $restore_file kept" >&2
+  exit 1
+fi
+mv -f $restore_file $restore_file.restored
+print -r -- "brought back $n $kind windows from $restore_file"
