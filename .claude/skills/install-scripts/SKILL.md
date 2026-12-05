@@ -119,6 +119,28 @@ Then reload kitty's config (Cmd+Ctrl+,) and start a new shell. Needs kitty's she
 
 Source it from `~/.zshrc` after fzf-tab is loaded (after `source $ZSH/oh-my-zsh.sh`). It takes over Tab in kitty, outside tmux; check with `bindkey '^I'`, which should print `fzf-tab-unscroll`.
 
+## kitty.conf: shared base, one file per OS (`kitty/kitty-base.conf`, `kitty/macos.conf`, `kitty/linux.conf`)
+
+kitty's own settings are kept in the repo and shared between machines. `~/.config/kitty/kitty.conf` is the machine's own file and only includes them:
+
+```
+include kitty-base.conf      # everything that is the same everywhere
+include ${KITTY_OS}.conf     # macos.conf or linux.conf: kitty_mod and the OS-specific keys and options
+# machine-local overrides below (e.g. open_url_with wslview on WSL)
+```
+
+`config/install.zsh` links the three files into `~/.config/kitty` and writes `kitty.conf` from the `kitty/kitty.conf` template only where there is none: an existing `kitty.conf` is never touched. To switch an existing machine over:
+
+```zsh
+zsh kitty/config-diff                         # must print "no difference"
+cp ~/.config/kitty/kitty.conf ~/.config/kitty/kitty.conf.bak-split-$(date +%Y%m%d)
+cp kitty/kitty.conf ~/.config/kitty/kitty.conf
+```
+
+then reload kitty's config. `kitty/config-diff` compares kitty's effective config (every option and every resolved key and mouse binding, dumped by `kitty/config_dump.py`) for your config directory as it is and with the repo's files in place, on a symlinked copy in a temp dir. Run it again after editing the shared files to see exactly what changes. To go back, copy the backup over `kitty.conf` and reload.
+
+On Linux `kitty_mod` is `ctrl+shift`, so the base's `kitty_mod+shift+X` bindings would be the same keys as `kitty_mod+X`; `linux.conf` moves them to `kitty_mod+alt+X` (Ctrl+Alt+Shift). `switch-project` is `kitty_mod+grave` (no § key) and `window` is `kitty_mod+tab` (Windows takes Alt+Tab). `kitty/tests/test_config.py` checks the bindings each OS file exists for, loading the template as each OS. `micro-keys.conf` (included by `macos.conf`) is not in the repo yet; it lives in `~/.config/kitty` only.
+
 ## Colour theme (`kitty/themes/`, `zsh/functions/theme.zsh`)
 
 The palette is Catppuccin Mocha with the crust background (`#11111B`), dark mode only. The theme lives in `kitty/themes/catppuccin-mocha-crust.conf` (deviations from the official file are commented in it); kitty's own theme files just include it by absolute path, so edit it in the repo. The files that have to live under `~/.config` are kept in `config/` and put in place by one idempotent script (a real file in the way is moved aside to `NAME.pre-symlink`; tests in `config/install-tests.zsh`):

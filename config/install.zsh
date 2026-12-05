@@ -40,6 +40,24 @@ for f in current-theme.conf dark-theme.auto.conf; do
   printf '# vim:ft=kitty\n## name: Catppuccin Mocha (crust)\n%s\n' $want > $dst && print "wrote    $dst"
 done
 
+# kitty's settings: kitty-base.conf shared, macos.conf / linux.conf per OS,
+# both included by kitty.conf. kitty.conf is the machine's own file (local
+# overrides go at its end), so it is written from the kitty/kitty.conf
+# template only where there is none; an existing one is never touched. To
+# switch one over, check with kitty/config-diff that the repo's files give the
+# same config, back it up, then copy the template over it.
+for f in kitty-base.conf macos.conf linux.conf; do
+  link $ROOT/kitty/$f $CONFIG/kitty/$f
+done
+kitty_conf=$CONFIG/kitty/kitty.conf
+if [[ ! -e $kitty_conf ]]; then
+  cp $ROOT/kitty/kitty.conf $kitty_conf && print "wrote    $kitty_conf"
+elif grep -qx 'include kitty-base.conf' $kitty_conf; then
+  print "ok       $kitty_conf"
+else
+  print "skipped  $kitty_conf (it does not include kitty-base.conf; see kitty/config-diff)"
+fi
+
 link $ROOT/config/btop/themes/catppuccin_mocha.theme $CONFIG/btop/themes/catppuccin_mocha.theme
 link $ROOT/config/mdfried/config.toml $CONFIG/mdfried/config.toml
 # carapace (the zsh completer) reads specs from its own config dir: under
