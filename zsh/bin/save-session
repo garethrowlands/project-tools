@@ -3,7 +3,7 @@
 # (or of the machine) can bring them all back: tabs, layouts, working
 # directories, and each Claude Code agent resumed in its own window.
 #
-#   save-session [--auto] [FILE]   default ~/.config/kitty/sessions/restore.kitty-session
+#   save-session [--auto] [--only IDS] [FILE]   default ~/.config/kitty/sessions/restore.kitty-session
 #
 # --auto is what kitty/focus_watcher.py runs every few minutes, so that a
 # crash or an unplanned restart still has a recent file to restore. It is
@@ -44,8 +44,14 @@
 source "${0:A:h}/../functions/claude-session.zsh"
 
 zmodload zsh/datetime
-local auto=0
-[[ $1 == --auto ]] && { auto=1; shift }
+local auto=0 only=
+while [[ $1 == --* ]]; do
+  case $1 in
+    --auto) auto=1; shift ;;
+    --only) only=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
 local out=${1:-$HOME/.config/kitty/sessions/restore.kitty-session}
 local tmp lock=$HOME/.cache/project-tools/save-session.lock
 local LOCK_STALE=${SAVE_SESSION_LOCK_STALE:-300}
@@ -69,6 +75,35 @@ local kitty_ls
 kitty_ls=$(kitty @ ls 2>/dev/null) || { echo "kitty not available" >&2; exit 1 }
 kitty @ action save_as_session --save-only $tmp/saved
 [[ -s $tmp/saved ]] || { echo "kitty saved no session" >&2; exit 1 }
+
+# --only IDS (comma-separated window ids): keep just those windows. Each keeps
+# its tab's own lines (new_tab, layout, ...) and the cd it was launched under
+# (re-emitted if a dropped window's launch came between); a tab left with no
+# window goes, and so do focus_tab lines (they name tabs by position).
+if [[ -n $only ]]; then
+  awk -v only=$only '
+    BEGIN { n = split(only, ids, ","); for (i = 1; i <= n; i++) keep[ids[i]] = 1 }
+    function flush_tab() { if (kept) printf "%s", buf; buf = ""; kept = 0; cd = ""; emitted_cd = "" }
+    /^new_tab( |$)/ { flush_tab(); in_tab = 1; head = 1; buf = $0 "\n"; next }
+    /^focus_tab( |$)/ { next }
+    !in_tab { print; next }
+    /^cd / { cd = $0; next }
+    /^launch / {
+      head = 0; last_kept = 0
+      if (match($0, /kitty-unserialize-data=\{"id": *[0-9]+/)) {
+        id = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", id)
+        if (id in keep) {
+          if (cd != "" && cd != emitted_cd) { buf = buf cd "\n"; emitted_cd = cd }
+          buf = buf $0 "\n"; kept++; last_kept = 1
+        }
+      }
+      next
+    }
+    { if (head || last_kept) buf = buf $0 "\n" }
+    END { flush_tab() }
+  ' $tmp/saved >| $tmp/only && mv $tmp/only $tmp/saved
+  grep -q '^launch ' $tmp/saved || { echo "kitty saved no session" >&2; exit 1 }
+fi
 
 # `PPID PID` of every running claude, to find one that isn't in the foreground:
 # suspended with Ctrl+Z it is a stopped job of the window's shell, and kitty

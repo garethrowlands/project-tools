@@ -377,4 +377,25 @@ is 'save-session: man is a pager'                 "$(pager 'man zsh')" "setopt a
 is 'save-session: a command piped to one is typed' "$(pager 'make deploy | less')" "print -z -- 'make deploy | less'"
 is 'save-session: lesspipe is not less'           "$(pager 'lessc site.less')" "print -z -- 'lessc site.less'"
 
+# save-session --only IDS: just those windows, each with its tab and its cd
+windows 2 2:claude:b: 3:zsh:c: 6:claude:f:
+SAVED2="$SAVED
+new_tab other
+layout stack
+cd /q
+launch 'kitty-unserialize-data={\"id\": 7}' --title=seven
+focus_tab 1"
+print -r -- "$SAVED2" >| $T/saved.session
+only() { HOME=$T/home PATH=$T/bin:$PATH KITTY_WINDOW_ID=5 zsh -f $ROOT/zsh/bin/save-session --only $1 $2 }
+is 'save-session --only: keeps the windows asked for'  "$(only 3,7 $T/s/only.session >/dev/null; grep -o '"id": *[0-9]*' $T/s/only.session | tr -d ' ' | tr '\n' ' ')" '"id":3 "id":7 '
+is 'save-session --only: summary counts kept windows'  "$(only 3,7 $T/s/only2.session)" "saved 2 windows, 0 Claude sessions, 0 other commands to $T/s/only2.session"
+is 'save-session --only: a tab with none kept goes'    "$(only 7 $T/s/only3.session >/dev/null; grep -c '^new_tab' $T/s/only3.session) $(grep -c '^cd /q' $T/s/only3.session)" "1 1"
+is 'save-session --only: cd before a kept window stays' "$(only 3 $T/s/only4.session >/dev/null; grep -c '^cd /p/b' $T/s/only4.session)" 1
+is 'save-session --only: no focus_tab'                 "$(grep -c '^focus_tab' $T/s/only.session)" 0
+is 'save-session --only: claude still resumes'         "$(only 2 $T/s/only5.session >/dev/null; grep -c 'resume sid-102' $T/s/only5.session)" 1
+is 'save-session --only: none kept, file left alone'   "$(print old >| $T/s/only6.session; only 99 $T/s/only6.session 2>&1; cat $T/s/only6.session)" "kitty saved no session
+old"
+is 'save-session --only: with --auto, quiet'           "$(HOME=$T/home PATH=$T/bin:$PATH zsh -f $ROOT/zsh/bin/save-session --auto --only 7 $T/s/only7.session; grep -c '"id": 7' $T/s/only7.session)" 1
+print -r -- "$SAVED" >| $T/saved.session
+
 exit $fail
