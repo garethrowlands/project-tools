@@ -203,24 +203,49 @@ case "$3" in
     [ -n "$FAKE_FETCH_RC" ] && exit "$FAKE_FETCH_RC"
     printf "%s\n" /home/gareth; cat "${FAKE_JSON:-'"$_fixture"'}" ;;
   *)
+    [ -n "$FAKE_EXEC" ] && exec bash -lc "$3"
     [ -n "$FAKE_OUT" ] && printf "%s\n" "$FAKE_OUT"
     [ -n "$FAKE_ERR" ] && printf "%s\n" "$FAKE_ERR" >&2
     exit "${FAKE_RC:-0}" ;;
 esac' > "$_zt/sbin/ssh"
-# fake kitten and kitty: `@ ls` answers $FAKE_LS, or fails (kitty not reachable) if it is empty
+# fake kitten and kitty: `@ ls` answers $FAKE_LS, or fails (kitty not reachable) if it is
+# empty; any other call is recorded in $_zt/kitten, one line a call, each argument
+# followed by a tab
 for k in kitten kitty; do
   print -r -- '#!/bin/sh
-[ "$2" = ls ] && [ -n "$FAKE_LS" ] && { printf "%s\n" "$FAKE_LS"; exit 0; }
-exit 1' > "$_zt/sbin/$k"
+if [ "$2" = ls ]; then
+  [ -n "$FAKE_LS" ] && { printf "%s\n" "$FAKE_LS"; exit 0; }
+  exit 1
+fi
+printf "%s\t" "$@" >> '"$_zt"'/kitten; echo >> '"$_zt"'/kitten' > "$_zt/sbin/$k"
 done
+# with $FAKE_EXEC, the fake ssh runs other scripts with bash (minus login profiles)
+# and this fake claude, which records its argv (NUL-separated) and directory and
+# says it backgrounded session $FAKE_NEW_ID (default 0902624f, in the fixture)
+cp "$_zt/bin/bash" "$_zt/sbin/bash"
+print -r -- '#!/bin/sh
+for a; do printf "%s\0" "$a" >> '"$_zt"'/argv; done
+pwd > '"$_zt"'/pwd
+name=auto-named
+while [ $# -gt 0 ]; do [ "$1" = -n ] && name=$2; shift; done
+printf "backgrounded · %s · %s\n" "${FAKE_NEW_ID:-0902624f}" "$name"
+printf "%s\n" "  claude attach <id>   attach" "  claude logs <id>     logs"' > "$_zt/sbin/claude"
+# fake fzf: records that it ran (and its arguments), and picks the first line
+# containing $FAKE_PICK
+print -r -- '#!/bin/sh
+printf "%s\n" "$*" > '"$_zt"'/fzf-ran
+grep -F -- "$FAKE_PICK" | head -n 1' > "$_zt/sbin/fzf"
 chmod +x "$_zt/sbin/"*
 
 # runs bin/remote-claude ARGS in a clean zsh; stdout to $_zt/out, stderr to $_zt/err,
 # rc in $rc, the remote scripts it ran (one per line) in $_zt/scripts
+# (in $_cwd if set, with $_sssh for the ssh program if set; kitten calls in $_zt/kitten,
+# the fake claude's argv in $_zt/argv)
 _srun() {
-  : > "$_zt/scripts"
-  HOME=$_home KITTY_LISTEN_ON= PATH="$_zt/sbin:$PATH" REMOTE_CLAUDE_SSH=$_zt/sbin/ssh \
-    zsh -f "$_rc" "$@" > "$_zt/out" 2> "$_zt/err" < /dev/null
+  : > "$_zt/scripts"; : > "$_zt/kitten"; : > "$_zt/argv"; rm -f "$_zt/pwd" "$_zt/fzf-ran"
+  ( cd "${_cwd:-.}" &&
+    HOME=$_home KITTY_LISTEN_ON= PATH="$_zt/sbin:$PATH" REMOTE_CLAUDE_SSH=${_sssh:-$_zt/sbin/ssh} \
+      zsh -f "$_rc" "$@" > "$_zt/out" 2> "$_zt/err" < /dev/null )
   rc=$?
 }
 _fetch_script='printf "%s\n" "$HOME"; claude agents --json --all'
@@ -302,6 +327,135 @@ _assert_contains "$(<$_zt/err)" "usage: remote-claude" "usage: ... printed to st
 _srun frobnicate
 _assert_eq "$rc" 64 "usage: an unknown subcommand exits 64"
 _assert_eq "$(<$_zt/scripts)" "" "usage: ... with nothing run"
+
+# --- bin/remote-claude: attach, new and the picker ---
+_q() { zsh -f -c 'source "$1"; _rc_q "$2"' _ "$_lib" "$1" }
+_lh=/home/gareth/github.com/garethrowlands/project-tools
+# the tail every attach launch ends with: the session's window over kitten ssh
+_tail() {  # LAPTOP_CWD ID
+  print -r -- "kitten	ssh	--kitten	forward_remote_control=no	-t	demi	bash	-lc	$(_q "cd $(_q "$1") && claude attach $(_q "$2")")	"
+}
+_tab_ls() {  # TITLE: kitty has a tab with that title and a plain window
+  print -r -- '[{"tabs":[{"id":1,"title":"'"$1"'","windows":[{"id":5,"user_vars":{}}]}]}]'
+}
+
+export FAKE_LS=$(_tab_ls project-tools)
+_srun attach probe-work
+_assert_eq "$rc" 0 "attach: exits 0"
+_assert_eq "$(<$_zt/kitten)" "@	launch	--type=window	--match	title:^project-tools\$	--var=remote_claude=0902624f	--cwd=$_pt	$(_tail $_lh 0902624f)" \
+  "attach: opens in the project's tab without forwarding"
+_assert_not_contains "$(<$_zt/kitten)" "	--title" "attach: ... with no --title"
+_assert_eq "$(sed -n 1p $_zt/scripts)" "$_fetch_script" "attach: ... after one fetch"
+_assert_eq "$(wc -l < $_zt/scripts | tr -d ' ')" 1 "attach: ... and no other remote call"
+
+_srun attach probe-wt
+_assert_eq "$(<$_zt/kitten)" "@	launch	--type=window	--match	title:^project-tools\$	--var=remote_claude=69112a11	--cwd=$_pt	$(_tail $_lh/.claude/worktrees/probe-wt 69112a11)" \
+  "attach: a worktree session goes to its repo's tab"
+
+export FAKE_LS=$(_tab_ls other)
+_srun attach probe-wo
+_assert_eq "$(<$_zt/kitten)" "@	launch	--type=tab	--tab-title=project-tools	--location=by-title	--var=remote_claude=0902624f	--cwd=$_pt	$(_tail $_lh 0902624f)" \
+  "attach: with no tab for the project, the window is made as that tab (by prefix)"
+
+print -r -- '[{"id":"abcd1234","name":"dotty","kind":"background","pid":1,"state":"working","cwd":"/home/gareth/github.com/o/my.repo+x"}]' > "$_zt/dot.json"
+export FAKE_LS=$(_tab_ls my.repo+x)
+FAKE_JSON=$_zt/dot.json _srun attach dotty
+_assert_eq "$(<$_zt/kitten)" "@	launch	--type=window	--match	title:^my\\.repo\\+x\$	--var=remote_claude=abcd1234	$(_tail /home/gareth/github.com/o/my.repo+x abcd1234)" \
+  "attach: a project not on the Mac: tab by folder name, regex-escaped, no --cwd"
+
+export FAKE_LS='[{"tabs":[{"id":1,"title":"project-tools","windows":[{"id":5,"user_vars":{}},{"id":6,"user_vars":{"remote_claude":"0902624f"}}]}]}]'
+_srun attach probe-work
+_assert_eq "$rc:$(<$_zt/kitten)" "0:@	focus-window	--match	var:remote_claude=0902624f	" "attach: an open window is focused, not duplicated"
+
+export FAKE_LS=$(_tab_ls project-tools)
+_srun attach probe-exit
+_assert_eq "$rc" 1 "attach: an exited session is refused"
+_assert_contains "$(<$_zt/err)" 'probe-exit exited; `remote-claude rm probe-exit` to remove it' "attach: ... saying how to remove it"
+_assert_eq "$(<$_zt/kitten)" "" "attach: ... with no window"
+
+_srun attach probe-int
+_assert_eq "$rc" 1 "attach: an interactive session is refused"
+_assert_contains "$(<$_zt/err)" "interactive session" "attach: ... saying so"
+
+_srun attach
+_assert_eq "$rc" 64 "attach: no name is a usage error"
+
+FAKE_FETCH_RC=255 _sssh=$_zt/ssh-down _srun attach probe-work
+_assert_eq "$rc:$(<$_zt/kitten)" "2:" "attach: a sleeping laptop fails with no window"
+
+# new
+export FAKE_EXEC=1
+_brief="fix it; don't \$(break)"
+_cwd=$_pt _srun new -n fix-tabs "$_brief"
+_assert_eq "$rc" 0 "new: exits 0"
+printf '%s\0' --bg --remote-control -n fix-tabs "$_brief" > "$_zt/want"
+cmp -s "$_zt/argv" "$_zt/want" && _pass "new: starts in the project with the brief as one argument" \
+  || _fail "new: claude got $(tr '\0' '|' < "$_zt/argv")"
+_assert_eq "$(<$_zt/pwd)" "$_pt" "new: ... in the project's directory on the laptop"
+_assert_contains "$(<$_zt/out)" "0902624f" "new: prints the id"
+_assert_contains "$(<$_zt/out)" "fix-tabs" "new: ... and the name"
+_assert_contains "$(<$_zt/kitten)" "--var=remote_claude=0902624f" "new: ... then attaches it"
+_assert_contains "$(<$_zt/kitten)" "forward_remote_control=no" "new: ... without forwarding"
+
+_cwd=$_pt _srun new -n fix-tabs -w
+printf '%s\0' --bg --remote-control -n fix-tabs -w fix-tabs > "$_zt/want"
+cmp -s "$_zt/argv" "$_zt/want" && _pass "new: -w names the worktree after the session" \
+  || _fail "new: -w: claude got $(tr '\0' '|' < "$_zt/argv")"
+
+_cwd=$_pt _srun new -w
+_assert_eq "$rc:$(<$_zt/scripts)" "64:" "new: -w without -n is a usage error"
+
+_srun new -p "$_home/github.com/o/r"
+_assert_eq "$rc" 4 "new: a project missing on demi exits 4"
+_assert_contains "$(<$_zt/err)" "no github.com/o/r on demi" "new: ... saying so"
+_assert_eq "$(<$_zt/kitten)" "" "new: ... with no window"
+_assert_eq "$(<$_zt/argv)" "" "new: ... and no claude"
+
+_cwd=$_pt _srun new --no-window
+_assert_eq "$rc:$(<$_zt/kitten)" "0:" "new: --no-window opens nothing"
+_assert_contains "$(<$_zt/out)" "0902624f" "new: --no-window prints the id"
+_assert_contains "$(<$_zt/out)" "auto-named" "new: without -n, prints the name claude chose"
+printf '%s\0' --bg --remote-control > "$_zt/want"
+cmp -s "$_zt/argv" "$_zt/want" && _pass "new: without -n or a brief, just --bg --remote-control" \
+  || _fail "new: bare: claude got $(tr '\0' '|' < "$_zt/argv")"
+_assert_eq "$(grep -c . $_zt/scripts)" 1 "new: --no-window makes one remote call"
+
+_srun new -p project-tools --no-window
+_assert_eq "$rc:$(<$_zt/pwd)" "0:$_pt" "new: -p takes a repo name under ~/github.com"
+
+git -C "$_pt" -c user.name=t -c user.email=t commit -q --allow-empty -m init
+git -C "$_pt" worktree add -q "$_zt/wt" 2>/dev/null
+_cwd=$_zt/wt _srun new --no-window
+_assert_eq "$rc:$(<$_zt/pwd)" "0:$_pt" "new: from a Mac worktree, starts in its main worktree's project"
+
+_cwd=$_zt/sbin _srun new --no-window
+[[ $rc != 0 && -z "$(<$_zt/scripts)" ]] && _pass "new: outside a git repo with no -p is refused" || _fail "new: no repo: rc $rc"
+_assert_contains "$(<$_zt/err)" "-p" "new: ... suggesting -p"
+
+_srun new -p /opt/x --no-window
+[[ $rc != 0 && -z "$(<$_zt/scripts)" ]] && _pass "new: a project outside HOME is refused" || _fail "new: outside HOME: rc $rc"
+unset FAKE_EXEC
+
+# picker: needs a tty on stdin and stdout, which `script` gives it
+_prun() {
+  : > "$_zt/scripts"; : > "$_zt/kitten"; rm -f "$_zt/fzf-ran"
+  HOME=$_home KITTY_LISTEN_ON= PATH="$_zt/sbin:$PATH" REMOTE_CLAUDE_SSH=${_sssh:-$_zt/sbin/ssh} \
+    script -q /dev/null zsh -f "$_rc" > "$_zt/out" 2>&1 < /dev/null
+  rc=$?
+}
+_sssh=$_zt/ssh-down _prun
+_assert_eq "$rc" 2 "picker: a sleeping laptop fails before fzf"
+[[ -e $_zt/fzf-ran ]] && _fail "picker: fzf was run" || _pass "picker: ... fzf never run"
+_assert_contains "$(<$_zt/out)" "demi isn't answering" "picker: ... with the message"
+
+FAKE_PICK=probe-wait _prun
+_assert_eq "$rc" 0 "picker: exits 0"
+_assert_contains "$(<$_zt/fzf-ran)" "--ansi" "picker: fzf runs with --ansi"
+_assert_contains "$(<$_zt/kitten)" "--var=remote_claude=0c61ee1a" "picker: Enter attaches the chosen session"
+
+FAKE_PICK=nothing-matches _prun
+_assert_eq "$rc:$(<$_zt/kitten)" "0:" "picker: nothing chosen attaches nothing"
+unset FAKE_LS
 
 rm -rf "$_zt"
 if (( _failures == 0 )); then print "\nAll tests passed."; else print "\n$_failures test(s) failed."; exit 1; fi
