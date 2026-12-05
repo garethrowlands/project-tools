@@ -28,7 +28,12 @@ printf "%s\n" "# Tailscale SSH requires an additional check." "# To authenticate
 exec sleep 60'
 _fake_ssh "$_zt/ssh-down" 'echo "ssh: connect to host demi-2222 port 22: Operation timed out" >&2
 exit 255'
-ln -s "$(command -v bash)" "$_zt/bin/bash"
+# real bash, minus the login profiles: macOS's /etc/profile runs path_helper, which
+# would put /usr/local/bin and /opt/homebrew/bin (and any real claude there) ahead
+# of $_zt/bin
+print -r -- '#!/bin/sh
+exec '"$(command -v bash)"' --noprofile "$@"' > "$_zt/bin/bash"
+chmod +x "$_zt/bin/bash"
 print -r -- '#!/bin/sh
 for a; do printf "%s\0" "$a" >> '"$_zt"'/argv; done' > "$_zt/bin/claude"
 chmod +x "$_zt/bin/claude"
@@ -36,11 +41,15 @@ chmod +x "$_zt/bin/claude"
 # runs `_rc_ssh SCRIPT` in a clean zsh; stdout to $_zt/out, stderr to $_zt/err, rc in $rc
 _run() {  # $1 = script
   : > "$_zt/argv"
-  # zsh -f and HOME=$_zt: no user startup files (bash -l reads none either); no kitty socket
+  # zsh -f and HOME=$_zt: no user startup files ($_zt/bin/bash skips bash's); no kitty socket
   HOME=$_zt KITTY_LISTEN_ON= PATH="$_zt/bin:$PATH" REMOTE_CLAUDE_SSH=${_ssh:-$_zt/bin/ssh} \
     zsh -f -c 'source "$1"; _rc_ssh "$2"' _ "$_lib" "$1" > "$_zt/out" 2> "$_zt/err"
   rc=$?
 }
+
+# guard: the remote side must find the fake claude, never a real one
+_run 'command -v claude'
+_assert_eq "$(<$_zt/out)" "$_zt/bin/claude" "fakes: the remote side's claude is the fake one"
 
 for arg in 'a b' "it's" '$(touch '$_zt'/pwned)' '`touch '$_zt'/pwned`' 'x; touch '$_zt'/pwned' $'line1\nline2'; do
   _run "$(zsh -f -c 'source "$1"; shift; _rc_cmd "$@"' _ "$_lib" claude attach "$arg")"
