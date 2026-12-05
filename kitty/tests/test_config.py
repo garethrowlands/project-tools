@@ -105,6 +105,8 @@ expect('linux', linux, {
     'ctrl+shift+p': 'kitten hint_menu.py',
     'ctrl+backslash': 'send_text all \\x1c',
 })
+# WSLg's window frame has an invisible margin that throws off Windows' snapping.
+check('linux: no window frame', linux.hide_window_decorations == 1, repr(linux.hide_window_decorations))
 
 # The base's own settings reach both OSes.
 for label, opts in (('macos', mac), ('linux', linux)):
