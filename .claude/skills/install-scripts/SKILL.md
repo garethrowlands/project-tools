@@ -1,6 +1,6 @@
 ---
 name: install-scripts
-description: Install this repo's zsh scripts (ide, close-project, switch-project, window, next-agent, save-session, tidy-windows, project-web, hunk-dock, btop-dock, tab-bar, kitty-resync, bell-log, web, note) onto PATH via symlinks, set up kitty.conf for bin/window's live preview and key bindings, and install the kitty link handling in kitty/ (open_local.py, hint_menu.py, open-actions.conf, links.conf, kitty-cd-link.zsh), the quick-access terminal config (quick-access-terminal.conf, quick-access.conf) and the custom shader pipeline in kitty/shaders/ with its kitty settings in kitty/shaders.conf. Use when setting up a new machine or adding a symlink for a newly added bin script.
+description: Install this repo's zsh scripts (ide, close-project, switch-project, window, next-agent, save-session, focus, tidy-windows, project-web, hunk-dock, btop-dock, tab-bar, kitty-resync, bell-log, web, note) onto PATH via symlinks, set up kitty.conf for bin/window's live preview and key bindings, and install the kitty link handling in kitty/ (open_local.py, hint_menu.py, open-actions.conf, links.conf, kitty-cd-link.zsh), the quick-access terminal config (quick-access-terminal.conf, quick-access.conf) and the custom shader pipeline in kitty/shaders/ with its kitty settings in kitty/shaders.conf. Use when setting up a new machine or adding a symlink for a newly added bin script.
 ---
 
 ## Installation
@@ -15,6 +15,7 @@ ln -s $PWD/zsh/bin/window ~/.local/bin/window
 ln -s $PWD/zsh/bin/window-list ~/.local/bin/window-list
 ln -s $PWD/zsh/bin/next-agent ~/.local/bin/next-agent
 ln -s $PWD/zsh/bin/save-session ~/.local/bin/save-session
+ln -s $PWD/zsh/bin/focus ~/.local/bin/focus
 ln -s $PWD/zsh/bin/tidy-windows ~/.local/bin/tidy-windows
 ln -s $PWD/zsh/bin/project-web ~/.local/bin/project-web
 ln -s $PWD/zsh/bin/hunk-dock ~/.local/bin/hunk-dock
