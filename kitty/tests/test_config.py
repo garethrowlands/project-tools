@@ -108,6 +108,7 @@ expect('linux', linux, {
 
 # The base's own settings reach both OSes.
 for label, opts in (('macos', mac), ('linux', linux)):
+    check(f'{label}: shaders only on macOS', bool(opts.custom_shaders) == (label == 'macos'), repr(opts.custom_shaders))
     check(f'{label}: base settings apply', opts.tab_bar_edge == 1 and opts.scrollback_lines == 20000
           and 'agent_watcher14.py' in opts.watcher)
 

@@ -139,7 +139,7 @@ cp kitty/kitty.conf ~/.config/kitty/kitty.conf
 
 then reload kitty's config. `kitty/config-diff` compares kitty's effective config (every option and every resolved key and mouse binding, dumped by `kitty/config_dump.py`) for your config directory as it is and with the repo's files in place, on a symlinked copy in a temp dir. Run it again after editing the shared files to see exactly what changes. To go back, copy the backup over `kitty.conf` and reload.
 
-On Linux `kitty_mod` is `ctrl+shift`, so the base's `kitty_mod+shift+X` bindings would be the same keys as `kitty_mod+X`; `linux.conf` moves them to `kitty_mod+alt+X` (Ctrl+Alt+Shift). `switch-project` is `kitty_mod+grave` (no § key) and `window` is `kitty_mod+tab` (Windows takes Alt+Tab). `kitty/tests/test_config.py` checks the bindings each OS file exists for, loading the template as each OS. `micro-keys.conf` (included by `macos.conf`) is not in the repo yet; it lives in `~/.config/kitty` only.
+On Linux `kitty_mod` is `ctrl+shift`, so the base's `kitty_mod+shift+X` bindings would be the same keys as `kitty_mod+X`; `linux.conf` moves them to `kitty_mod+alt+X` (Ctrl+Alt+Shift). `switch-project` is `kitty_mod+grave` (no § key) and `window` is `kitty_mod+tab` (Windows takes Alt+Tab). `kitty/tests/test_config.py` checks the bindings each OS file exists for, loading the template as each OS. `shaders.conf` is included by `macos.conf`, not the base: on demi (WSL) the shaders are too slow. A Linux machine whose GPU copes can add `include shaders.conf` to its own `kitty.conf`. `micro-keys.conf` (also included by `macos.conf`) is not in the repo yet; it lives in `~/.config/kitty` only.
 
 ## Colour theme (`kitty/themes/`, `zsh/functions/theme.zsh`)
 
