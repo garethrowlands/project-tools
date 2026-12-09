@@ -37,7 +37,7 @@ local rows
 rows=$(printf '%s' "$kitty_ls_json" | "$advise_cmd" --model "${TIDY_WINDOWS_MODEL:-claude-haiku-4-5-20251001}" "${current_window_args[@]}")
 
 if [[ -z "$rows" ]]; then
-  # advise already explained why on stderr (no open windows, or nothing to close/move) -
+  # advise already explained why on stderr (no open windows, or nothing to close, move or rename) -
   # but this is an overlay: it and everything printed to it vanish the instant the script
   # exits, so without this pause the message would flash and disappear unread.
   read -k 1 "?tidy-windows: press any key to close…"
