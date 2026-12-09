@@ -500,6 +500,52 @@ def test_plan_moves_worktree_window_goes_to_main_projects_tab():
     assert module.plan_moves(windows) == {2: 1}
 
 
+def test_plan_moves_tied_tab_goes_to_the_one_project_without_a_home():
+    module = load_module()
+    windows = [
+        _w(1, 1, "/p/a", tab_title="a"),
+        _w(2, 2, "/p/a"),
+        _w(3, 2, "/p/b"),
+        _w(4, 3, "/p/b"),
+        _w(5, 3, "/p/c"),
+        _w(6, 4, "/p/c", tab_title="c"),
+    ]
+    assert module.plan_moves(windows) == {2: 1, 4: 2, 5: 4}
+
+
+def test_plan_moves_tab_tied_between_projects_that_both_have_homes_stays_unowned():
+    module = load_module()
+    windows = [
+        _w(1, 1, "/p/a", tab_title="a"),
+        _w(2, 2, "/p/b", tab_title="b"),
+        _w(3, 3, "/p/a"),
+        _w(4, 3, "/p/b"),
+    ]
+    assert module.plan_moves(windows) == {3: 1, 4: 2}
+
+
+def test_plan_moves_tab_tied_between_projects_with_no_homes_is_left_alone():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a"), _w(2, 1, "/p/b")]
+    assert module.plan_moves(windows) == {}
+
+
+def _nogit(id, tab_id, cwd, tab_title=""):
+    return {**_w(id, tab_id, cwd, tab_title=tab_title), "git": None}
+
+
+def test_plan_moves_non_git_windows_group_by_directory():
+    module = load_module()
+    windows = [_nogit(1, 1, "/p/notes", tab_title="notes"), _nogit(2, 2, "/p/notes")]
+    assert module.plan_moves(windows) == {2: 1}
+
+
+def test_plan_moves_non_git_stray_goes_to_a_tab_named_for_its_directory():
+    module = load_module()
+    windows = [_nogit(1, 1, "/p/notes", tab_title="notes"), _nogit(2, 1, "/p/misc")]
+    assert module.plan_moves(windows) == {2: "new:misc"}
+
+
 # --- advise / OUTPUT_SCHEMA ---
 
 
