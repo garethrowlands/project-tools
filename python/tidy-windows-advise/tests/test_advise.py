@@ -956,3 +956,88 @@ def test_cli_default_model_is_haiku():
 def test_system_prompt_says_claude_windows_in_one_project_are_not_duplicates():
     module = load_module()
     assert "never duplicates" in module.SYSTEM_PROMPT
+
+
+# ── rename project home tabs ─────────────────────────────────────────────────
+
+
+def test_plan_renames_path_title():
+    module = load_module()
+    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="github.com/me/a")]) == {1: "a"}
+
+
+def test_plan_renames_untitled_tab():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="Fix tabs", overridden=False, active=True)]
+    assert module.plan_renames(windows) == {1: "a"}
+
+
+def test_plan_renames_empty_overridden_title():
+    module = load_module()
+    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="")]) == {1: "a"}
+
+
+def test_plan_renames_plain_word_kept():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="work"), _w(2, 1, "/p/a", tab_title="work")]
+    assert module.plan_renames(windows) == {}
+
+
+def test_plan_renames_already_bare():
+    module = load_module()
+    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="a")]) == {}
+
+
+def test_plan_renames_not_a_home():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="a"), _w(2, 2, "/p/a", overridden=False)]
+    assert module.plan_renames(windows) == {}
+
+
+def test_plan_renames_overlay_never_carries_it():
+    module = load_module()
+    windows = [
+        {**_w(1, 1, "/p/a", overridden=False), "is_overlay": True},
+        _w(2, 1, "/p/a", overridden=False),
+    ]
+    assert module.plan_renames(windows) == {2: "a"}
+
+
+def test_plan_renames_new_tab_not_renamed():
+    module = load_module()
+    windows = [
+        _w(1, 1, "/p/a", tab_title="a"), _w(2, 1, "/p/a", tab_title="a"),
+        _w(3, 1, "/p/foo", tab_title="a"),
+    ]
+    assert module._plan(windows)[0] == {3: "new:foo"}
+    assert module.plan_renames(windows) == {}
+
+
+def test_merge_renames_adds_a_rename_row():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="x/a")]
+    rows = module.merge_renames([], windows, {1: "a"})
+    assert len(rows) == 1
+    r = rows[0]
+    assert (r["id"], r["action"], r["target_tab"], r["label"]) == (1, "rename", "a", "a tab")
+    assert r["is_overlay"] is False and r["running"] == [] and r["claude_state"] is None
+    assert r["planned_move"] is None and "a" in r["reason"]
+
+
+def test_to_fzf_tsv_rename_row_columns():
+    module = load_module()
+    rows = module.merge_renames([], [_w(7, 1, "/p/a", tab_title="x/a")], {7: "a"})
+    cols = module.to_fzf_tsv(rows).split("\t")
+    assert cols[:3] == ["7", "rename", "a"]
+    assert cols[3].startswith("[RENAME tab→a]")
+
+
+def test_protect_current_window_leaves_a_rename_row_alone():
+    module = load_module()
+    keep = {"id": 1, "action": "keep", "target_tab": None, "reason": "r", "label": "L",
+            "claude_state": None, "running": [], "is_overlay": False, "planned_move": None}
+    rename = module.merge_renames([], [_w(1, 1, "/p/a", tab_title="x/a")], {1: "a"})[0]
+    before = dict(rename)
+    module.protect_current_window([keep, rename], 1)
+    assert rename == before
+    assert keep["label"].endswith(module.CURRENT_WINDOW_MARKER)

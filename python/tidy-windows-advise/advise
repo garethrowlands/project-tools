@@ -316,6 +316,26 @@ def plan_moves(windows: list[dict]) -> dict[int, int | str]:
     return _plan(windows)[0]
 
 
+def plan_renames(windows: list[dict]) -> dict[int, str]:
+    """{window_id: new_tab_name} for each project's home tab that is untitled, or titled
+    with a path, and isn't already the bare project name. The window is a non-overlay one
+    of the project in its home tab (lowest id)."""
+    _, homes = _plan(windows)
+    renames: dict[int, str] = {}
+    for label, tab_id in homes.items():
+        members = [w for w in windows if w["tab_id"] == tab_id]
+        first = members[0]
+        title = first.get("tab_title") or ""
+        if title == label:
+            continue
+        if first.get("tab_title_overridden", True) and title and "/" not in title:
+            continue
+        carriers = [w["id"] for w in members if project_label(w) == label and not w.get("is_overlay")]
+        if carriers:
+            renames[min(carriers)] = label
+    return renames
+
+
 def _plan(windows: list[dict]) -> tuple[dict[int, int | str], dict[str, int]]:
     """plan_moves' moves, and the home tab of each project that has one."""
     labels = {project_label(w) for w in windows}
@@ -538,6 +558,17 @@ CURRENT_WINDOW_REASON = "current window — never auto-closed"
 CURRENT_WINDOW_MARKER = "· YOU ARE HERE"
 
 
+def merge_renames(final_rows: list[dict], windows: list[dict], renames: dict[int, str]) -> list[dict]:
+    """Append a "rename" row for each of `renames` ({window_id: new tab name})."""
+    for window_id, name in renames.items():
+        final_rows.append({
+            "id": window_id, "action": "rename", "target_tab": name,
+            "reason": f"name the tab {name}", "label": f"{name} tab",
+            "claude_state": None, "running": [], "is_overlay": False, "planned_move": None,
+        })
+    return final_rows
+
+
 def protect_current_window(final_rows: list[dict], current_window_id: int | None) -> list[dict]:
     """The row for `current_window_id` may be moved but is never closed: a "close" becomes
     the window's planned move if it has one, else a "keep"; a "keep" stays a keep (with the
@@ -552,7 +583,7 @@ def protect_current_window(final_rows: list[dict], current_window_id: int | None
     if current_window_id is None:
         return final_rows
     for r in final_rows:
-        if r["id"] == current_window_id:
+        if r["id"] == current_window_id and r["action"] != "rename":
             if r["action"] == "close":
                 _decline_close(r, CURRENT_WINDOW_REASON)
             elif r["action"] == "keep":
@@ -594,7 +625,7 @@ def protect_running_processes(final_rows: list[dict]) -> list[dict]:
     return final_rows
 
 
-_ACTION_ORDER = {"close": 0, "move": 0, "keep": 1}
+_ACTION_ORDER = {"rename": 0, "close": 0, "move": 0, "keep": 1}
 
 
 def _sorted_rows(final_rows: list[dict]) -> list[dict]:
@@ -611,6 +642,8 @@ def to_fzf_tsv(final_rows: list[dict]) -> str:
             continue
         if r["action"] == "close":
             tag = "[CLOSE]"
+        elif r["action"] == "rename":
+            tag = f"[RENAME tab→{r['target_tab']}]"
         elif isinstance(r["target_tab"], str):
             tag = f"[MOVE→new {r['target_tab'].removeprefix('new:')} tab]"
         else:
@@ -670,6 +703,7 @@ def main() -> None:
     final_rows = protect_active_agents(final_rows)
     final_rows = protect_running_processes(final_rows)
     final_rows = protect_current_window(final_rows, args.current_window_id)
+    final_rows = merge_renames(final_rows, windows, plan_renames(windows))
 
     if args.dry_run:
         print(render_dry_run(final_rows))
