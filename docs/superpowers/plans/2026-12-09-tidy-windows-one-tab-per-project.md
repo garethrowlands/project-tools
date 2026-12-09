@@ -4,7 +4,7 @@
 
 **Goal:** Make `tidy-windows` finish the one-tab-per-project job: move the window it was launched from, rename project tabs, and break ties between projects on a tab.
 
-**Architecture:** `plan_moves` in `python/tidy-windows-advise/advise` gets a two-pass ownership step and exposes the project homes it computes; a new `plan_renames` uses them to name home tabs. `protect_current_window` stops blocking moves. `zsh/bin/tidy-windows` applies close, moves, renames, then the current window's move, then focuses the tab it landed in. Planning stays deterministic; zsh stays thin glue.
+**Architecture:** `plan_moves` in `python/tidy-windows-advise/advise` gets a two-pass ownership step and exposes the project homes it computes; a new `plan_renames` uses them to name home tabs. `protect_current_window` stops blocking moves. `zsh/bin/tidy-windows` applies renames, close, moves, then the current window's move, then focuses the tab it landed in. Planning stays deterministic; zsh stays thin glue.
 
 **Tech Stack:** Python 3 + pytest (`uv run pytest`), zsh, kitty remote control (`kitty @`).
 
@@ -16,7 +16,7 @@
 - Python logic goes in `advise` with pytest tests; zsh stays thin.
 - The current window is never closed. A failed move of it leaves it where it was and is reported.
 - A tab titled with a plain word (no `/`, not untitled) is never renamed.
-- Order of application: close, moves (not the current window), renames, the current window's move, then `focus-tab` to its tab.
+- Order of application: renames, close, moves (not the current window), the current window's move, then `focus-tab` to its tab. (Ruling: the spec put renames after moves; renames go first because the window id a rename row carries may be one the model recommends closing, and renaming a tab that later empties is harmless.)
 - Non-goals: tab order, empty-tab cleanup (kitty does it), AI in moves.
 - Test commands: `(cd python/tidy-windows-advise && uv run pytest)` and `zsh zsh/functions/tidy-windows-tests.zsh` (run from the repo root).
 
@@ -114,13 +114,13 @@
 
 - [ ] **Step 1: Extend the test harness.** Make the fake `kitty` configurable by environment: print `[{"tabs":[{"windows":[{"id":$CUR}]}]}]` for `@ ls --match state:overlay_parent` when `CUR` is set, print `[{"tabs":[{"id":42}]}]` for `@ ls --match id:*` unless `NO_TAB` is set, and return 1 for `detach-window` on `--match id:$FAIL_ID`. Add a helper that writes the fake advise's TSV for a scenario and resets `kitty.calls`. Existing assertions must still pass untouched.
 - [ ] **Step 2: Write failing scenarios** (each asserts on `kitty.calls` order and the output tail):
-  - Current window 7 has a `move` to tab 2, other rows are `close` 5 and `move` 8 to tab 3 and `rename` 9 to `foo`: calls occur in order close 5, detach 8, `set-tab-title --match window_id:9 foo`, detach 7, `focus-tab --match id:42`. (Use line numbers from `grep -n` to compare order.)
+  - Current window 7 has a `move` to tab 2, other rows are `close` 5 and `move` 8 to tab 3 and `rename` 9 to `foo`: calls occur in order `set-tab-title --match window_id:9 foo`, close 5, detach 8, detach 7, `focus-tab --match id:42`. (Use line numbers from `grep -n` to compare order.)
   - A `close` row for the current window is refused: no `close-window` call, output says `refusing to close the current window`, summary `skipped 1`.
   - A failed move of the current window (`FAIL_ID=7`): no `focus-tab` call, the failure is reported in the output.
   - `NO_TAB` set (the tab lookup comes back empty): no `focus-tab` call, a message says the tab was not found, the script exits 0.
   - A `rename` row alone: `set-tab-title` called with the name; no `focus-tab` call.
 - [ ] **Step 3: Run** `zsh zsh/functions/tidy-windows-tests.zsh`. Expected: new scenarios FAIL, the old ones PASS.
-- [ ] **Step 4: Implement** in `bin/tidy-windows`. Turn the loop body into a function applied over the selection in phases (close, then move, then rename), deferring the current window's `move` row. The guard refuses only `close` of the current window (`skipped++`, message as above). After the phases, apply the deferred move with the same detach code; on success look up the tab (`kitty @ ls --match id:$current_window_id | jq -r '.[].tabs[].id' | head -1`), then `kitty @ focus-tab --match id:<tab>`; if the lookup is empty, add a note to the failures list and skip focus. Update the header comments that say the current window is never moved.
+- [ ] **Step 4: Implement** in `bin/tidy-windows`. Turn the loop body into a function applied over the selection in phases (rename, then close, then move), deferring the current window's `move` row. The guard refuses only `close` of the current window (`skipped++`, message as above). After the phases, apply the deferred move with the same detach code; on success look up the tab (`kitty @ ls --match id:$current_window_id | jq -r '.[].tabs[].id' | head -1`), then `kitty @ focus-tab --match id:<tab>`; if the lookup is empty, add a note to the failures list and skip focus. Update the header comments that say the current window is never moved.
 - [ ] **Step 5: Run** `zsh zsh/functions/tidy-windows-tests.zsh`. Expected: all PASS, exit 0.
 - [ ] **Step 6: Live smoke test** (kitty, throwaway tabs only; leave the user's tabs alone): open a tab with two windows in a scratch directory, run `tidy-windows` from a third tab's window whose project differs, and confirm that a current-window move lands and focus follows. If it cannot be done without touching the user's windows, skip and say so.
 - [ ] **Final step: Commit** the files this task changed with the message `tidy-windows: apply the current window's move last and focus its tab`.
