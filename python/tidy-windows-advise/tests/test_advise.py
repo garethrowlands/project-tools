@@ -742,12 +742,33 @@ def test_protect_current_window_overrides_close():
     assert module.CURRENT_WINDOW_MARKER in result[0]["label"]
 
 
-def test_protect_current_window_overrides_move():
+def test_protect_current_window_leaves_a_move_alone():
     module = load_module()
     rows = [{"id": 1, "action": "move", "target_tab": 2, "reason": "consolidate", "label": "proj > win (idle)"}]
     result = module.protect_current_window(rows, 1)
+    assert result[0]["action"] == "move"
+    assert result[0]["target_tab"] == 2
+    assert result[0]["reason"] == "consolidate"
+    assert module.CURRENT_WINDOW_MARKER in result[0]["label"]
+
+
+def test_protect_current_window_close_with_a_planned_move_becomes_that_move():
+    module = load_module()
+    rows = [{"id": 1, "action": "close", "target_tab": None, "reason": "stale", "label": "a",
+             "planned_move": (2, "consolidate")}]
+    result = module.protect_current_window(rows, 1)
+    assert result[0]["action"] == "move"
+    assert result[0]["target_tab"] == 2
+    assert module.CURRENT_WINDOW_MARKER in result[0]["label"]
+
+
+def test_protect_current_window_close_without_a_move_becomes_keep():
+    module = load_module()
+    rows = [{"id": 1, "action": "close", "target_tab": None, "reason": "stale", "label": "a",
+             "planned_move": None}]
+    result = module.protect_current_window(rows, 1)
     assert result[0]["action"] == "keep"
-    assert result[0]["target_tab"] is None
+    assert result[0]["reason"] == module.CURRENT_WINDOW_REASON
 
 
 def test_protect_current_window_leaves_other_rows_alone():

@@ -510,13 +510,14 @@ def merge_actions(windows: list[dict], recommendations: dict, moves: dict[int, i
     return final
 
 
-CURRENT_WINDOW_REASON = "current window — never auto-closed/moved"
+CURRENT_WINDOW_REASON = "current window — never auto-closed"
 CURRENT_WINDOW_MARKER = "· YOU ARE HERE"
 
 
 def protect_current_window(final_rows: list[dict], current_window_id: int | None) -> list[dict]:
-    """Hard-override the row for `current_window_id` to "keep", regardless of the model's
-    recommendation or a planned move.
+    """The row for `current_window_id` may be moved but is never closed: a "close" becomes
+    the window's planned move if it has one, else a "keep"; a "keep" stays a keep (with the
+    reason); a "move" is left alone. The row is marked as the current window.
 
     `is_focused` in `kitty @ ls` is per-tab, not "the window the user is using right now" -
     the real current window (the one under this overlay) actually reads is_focused=False, so
@@ -528,9 +529,10 @@ def protect_current_window(final_rows: list[dict], current_window_id: int | None
         return final_rows
     for r in final_rows:
         if r["id"] == current_window_id:
-            r["action"] = "keep"
-            r["target_tab"] = None
-            r["reason"] = CURRENT_WINDOW_REASON
+            if r["action"] == "close":
+                _decline_close(r, CURRENT_WINDOW_REASON)
+            elif r["action"] == "keep":
+                r["reason"] = CURRENT_WINDOW_REASON
             if CURRENT_WINDOW_MARKER not in r["label"]:
                 r["label"] = f"{r['label']} {CURRENT_WINDOW_MARKER}"
     return final_rows
