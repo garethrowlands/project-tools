@@ -28,6 +28,7 @@ cat >| $T/bin/kitty <<'KITTY'
 print -r -- "$*" >> $KITTY_CALLS
 case "$*" in
   "@ ls --match state:overlay_parent") [[ -n $CUR ]] && print -r -- "[{\"tabs\":[{\"windows\":[{\"id\":$CUR}]}]}]" ;;
+  "@ focus-tab "*) [[ -n $FAIL_FOCUS ]] && { print -u2 -r -- 'nofocus'; exit 1 } ;;
   "@ ls --match id:"*) [[ -z $NO_TAB ]] && print -r -- '[{"tabs":[{"id":42}]}]' ;;
   "@ detach-window --match id:$FAIL_ID "*) [[ -n $FAIL_ID ]] && { print -u2 -r -- 'nope'; exit 1 } ;;
 esac
@@ -76,9 +77,22 @@ b=$(line '@ close-window --match id:5')
 c=$(line '@ detach-window --match id:8 --target-tab id:3 --stay-in-tab')
 d=$(line '@ detach-window --match id:7 --target-tab id:2 --stay-in-tab')
 e=$(line '@ focus-tab --match id:42')
-[[ -n $a && -n $b && -n $c && -n $d && -n $e ]] && (( a < b && b < c && c < d && d < e )) \
-  && ok 'rename, close, move, current move, focus in order' || bad "order: $a $b $c $d $e"
+[[ -n $a && -n $b && -n $c && -n $d && -n $e ]] && (( a < c && c < d && d < e && e < b )) \
+  && ok 'rename, moves, current move, focus, close in order' || bad "order: $a $b $c $d $e"
 is 'summary counts renames' "$(grep '^tidy-windows: closed' $T/out)" 'tidy-windows: closed 1, moved 2, renamed 1'
+
+# a close and a move into the closed window's tab: the move goes first, or kitty
+# would close the emptied tab and the move would fail
+scenario "5${t}close${t}${t}c5" "8${t}move${t}3${t}m8"
+run CUR=7
+a=$(line '@ detach-window --match id:8 --target-tab id:3 --stay-in-tab')
+b=$(line '@ close-window --match id:5')
+[[ -n $a && -n $b ]] && (( a < b )) && ok 'move into a tab is made before the close' || bad "move/close order: $a $b"
+
+scenario "7${t}move${t}2${t}m7"
+run CUR=7 FAIL_FOCUS=1
+grep -q 'focus-tab' $T/kitty.calls && grep -q 'nofocus' $T/out && grep -q 'failed 1' $T/out \
+  && ok 'failed focus-tab reported' || bad "focus failure: $(<$T/out)"
 
 scenario "7${t}close${t}${t}c7"
 run CUR=7

@@ -16,7 +16,7 @@
 - Python logic goes in `advise` with pytest tests; zsh stays thin.
 - The current window is never closed. A failed move of it leaves it where it was and is reported.
 - A tab titled with a plain word (no `/`, not untitled) is never renamed.
-- Order of application: renames, close, moves (not the current window), the current window's move, then `focus-tab` to its tab. (Ruling: the spec put renames after moves; renames go first because the window id a rename row carries may be one the model recommends closing, and renaming a tab that later empties is harmless.)
+- Order of application: renames, moves (not the current window), the current window's move, `focus-tab` to its tab, then closes. Closes go last so a stale window closing never empties a move's target tab (kitty closes an emptied tab); renames go first because the window a rename row carries may be one that gets closed.
 - Non-goals: tab order, empty-tab cleanup (kitty does it), AI in moves.
 - Test commands: `(cd python/tidy-windows-advise && uv run pytest)` and `zsh zsh/functions/tidy-windows-tests.zsh` (run from the repo root).
 

@@ -939,7 +939,7 @@ def test_main_prints_stderr_message_when_nothing_actionable(tmp_path, monkeypatc
     module.main()
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "nothing to close or move" in captured.err
+    assert "nothing to close, move or rename" in captured.err
 
 
 def test_cli_default_model_is_haiku():

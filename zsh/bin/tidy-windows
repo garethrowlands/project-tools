@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
 
-# Review open kitty windows and recommend close / move / keep, via the Python
+# Review open kitty windows and recommend close / move / rename / keep, via the Python
 # advisor at python/tidy-windows-advise/advise (Claude API for close/keep,
 # deterministic project-grouping for move). Nothing is applied until the user
 # confirms in the fzf picker below.
@@ -44,7 +44,7 @@ if [[ -z "$rows" ]]; then
   exit 0
 fi
 
-# $rows only ever contains close/move rows (to_fzf_tsv drops "keep" - selecting one there
+# $rows only ever contains close/move/rename rows (to_fzf_tsv drops "keep" - selecting one there
 # would be a no-op anyway; use --dry-run to see the full picture including keeps and why).
 # So every row here is a recommendation worth acting on - select all of them by default
 # (opt-out: tab deselects any you don't want, enter applies the rest).
@@ -109,11 +109,13 @@ apply_row() {
   return 0
 }
 
-# Phases: renames first (a rename row's window may be one that is about to be
-# closed or moved), then closes, then moves. The current window may be moved,
-# never closed; its move waits until everything else is done.
+# Phases: renames first (a rename row's carrier window stays in its home tab but
+# may be about to be closed), then moves, the current window's move, focus-tab,
+# and closes LAST: closing a stale window first could empty a tab (kitty then
+# closes it) that a move targets. The current window may be moved, never
+# closed; its move waits until the other moves are done.
 local phase
-for phase in rename close move; do
+for phase in rename move; do
   while IFS=$'\t' read -r id action target_tab display; do
     [[ "$action" == "$phase" ]] || continue
     if [[ -n "$current_window_id" && "$id" == "$current_window_id" ]]; then
@@ -130,17 +132,31 @@ for phase in rename close move; do
   done <<< "$selection"
 done
 
-# The current window moves last, then focus follows it to its new tab.
+# The current window moves after the others, then focus follows it to its new tab.
 if (( have_deferred )) && apply_row "$current_window_id" move "$deferred_target"; then
   local new_tab
   new_tab=$(kitty @ ls --match "id:${current_window_id}" 2>/dev/null | jq -r '.[].tabs[].id' | head -1)
   if [[ -n "$new_tab" ]]; then
-    kitty @ focus-tab --match "id:${new_tab}" 2>/dev/null
+    if ! kitty @ focus-tab --match "id:${new_tab}" 2>"$err_file"; then
+      failures+=("focus tab of window ${current_window_id}: $(<"$err_file")")
+      (( failed++ ))
+    fi
   else
     failures+=("tab not found for window ${current_window_id}, not focusing it")
     (( failed++ ))
   fi
 fi
+
+# Closes last (see the phases comment above).
+while IFS=$'\t' read -r id action target_tab display; do
+  [[ "$action" == close ]] || continue
+  if [[ -n "$current_window_id" && "$id" == "$current_window_id" ]]; then
+    echo "tidy-windows: refusing to close the current window (id $id)" >&2
+    (( skipped++ ))
+    continue
+  fi
+  apply_row "$id" close "$target_tab"
+done <<< "$selection"
 
 local summary="tidy-windows: closed $closed, moved $moved"
 [[ $renamed -gt 0 ]] && summary+=", renamed $renamed"
