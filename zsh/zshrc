@@ -1,0 +1,19 @@
+# Template for ~/.zshrc, copied (not linked) by config/install.zsh so each
+# machine can add its own lines below. The shared settings are in
+# zshrc-base.zsh, the per-OS ones in macos.zsh or linux.zsh, all in
+# project-tools/zsh. p10k's two blocks stay in this file, since
+# `p10k configure` adds them again if it doesn't find them here.
+
+# Enable Powerlevel10k instant prompt. Should stay close to the top of ~/.zshrc.
+# Initialization code that may require console input (password prompts, [y/n]
+# confirmations, etc.) must go above this block; everything else may go below.
+if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+fi
+
+source ~/github.com/garethrowlands/project-tools/zsh/zshrc-base.zsh
+
+# To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.
+[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
+
+# Machine-local lines below this line.

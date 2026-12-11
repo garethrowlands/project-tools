@@ -100,11 +100,13 @@ expect('linux', linux, {
     'ctrl+shift+up': 'neighboring_window up', 'ctrl+shift+alt+up': 'detach_window new-tab',
     'ctrl+shift+down': 'neighboring_window down', 'ctrl+shift+alt+down': 'detach_window ask',
     'ctrl+shift+w': 'close_window', 'ctrl+shift+alt+w': TIDY,
-    'ctrl+shift+grave': SWITCH, 'ctrl+shift+tab': WINDOW,
+    'ctrl+shift+grave': SWITCH, 'alt+grave': WINDOW, 'ctrl+shift+tab': 'previous_tab',
     'shift+alt+t': 'tab_bar_cycle',
     'ctrl+shift+p': 'kitten hint_menu.py',
     'ctrl+backslash': 'send_text all \\x1c',
 })
+# WSLg's window frame has an invisible margin that throws off Windows' snapping.
+check('linux: no window frame', linux.hide_window_decorations == 1, repr(linux.hide_window_decorations))
 
 # The base's own settings reach both OSes.
 for label, opts in (('macos', mac), ('linux', linux)):

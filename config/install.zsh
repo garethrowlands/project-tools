@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
 # Link the files in config/ to where the tools read them (carapace's focus
-# spec included), and point kitty, btop
-# and micro at the Catppuccin Mocha theme, and register Claude Code's session
+# spec included), write ~/.zshrc from zsh/zshrc where there is none, point
+# kitty, btop and micro at the Catppuccin Mocha theme, and register Claude Code's session
 # naming hook in each config dir. Safe to run again: anything that is
 # already right is left alone, and a real file in the way is moved aside to
 # NAME.pre-symlink first (the original is never lost).
@@ -68,6 +68,20 @@ elif grep -qx 'include kitty-base.conf' $kitty_conf; then
   print "ok       $kitty_conf"
 else
   print "skipped  $kitty_conf (it does not include kitty-base.conf; see kitty/config-diff)"
+fi
+
+# zsh, the same way: ~/.zshrc is the machine's own file, written from the
+# zsh/zshrc template (sourcing this checkout's zshrc-base.zsh) only where there
+# is none. To switch one over, check with zsh/zshrc-diff, back it up, then copy
+# the template over it and add back the machine's own lines.
+zshrc=$HOME/.zshrc
+if [[ ! -e $zshrc ]]; then
+  sed "s|^source .*/zsh/zshrc-base.zsh\$|source $ROOT/zsh/zshrc-base.zsh|" $ROOT/zsh/zshrc > $zshrc &&
+    print "wrote    $zshrc"
+elif grep -q '^source .*/zsh/zshrc-base.zsh$' $zshrc; then
+  print "ok       $zshrc"
+else
+  print "skipped  $zshrc (it does not source zshrc-base.zsh; see zsh/zshrc-diff)"
 fi
 
 link $ROOT/config/btop/themes/catppuccin_mocha.theme $CONFIG/btop/themes/catppuccin_mocha.theme

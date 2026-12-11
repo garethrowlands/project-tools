@@ -55,12 +55,25 @@ print -r -- $'include kitty-base.conf\ninclude ${KITTY_OS}.conf\nfont_size 9' > 
 HOME=$H2 XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out-kitty2 2>&1
 is 'a kitty.conf with the include is ok' "$(grep -c '^ok.*kitty/kitty.conf' $T/out-kitty2)" 1
 is 'a kitty.conf with the include keeps its own lines' "$(tail -1 $H2/.config/kitty/kitty.conf)" 'font_size 9'
+want="source $ROOT/zsh/zshrc-base.zsh"
+is 'a missing ~/.zshrc is written from the template, for this checkout' "$(grep -x 'source .*' $H/.zshrc)" $want
+is '~/.zshrc keeps the rest of the template' "$(grep -vx 'source .*' $H/.zshrc)" "$(grep -vx 'source .*' $ROOT/zsh/zshrc)"
+# An existing ~/.zshrc is never touched, whether or not it uses the shared files.
+print -r -- 'alias mine=true' > $H2/.zshrc
+HOME=$H2 XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out-zshrc 2>&1
+is 'an existing ~/.zshrc is left alone' "$(<$H2/.zshrc)" 'alias mine=true'
+is 'an existing ~/.zshrc without zshrc-base.zsh is reported' "$(grep -c '^skipped.*\.zshrc' $T/out-zshrc)" 1
+print -r -- $'source ~/elsewhere/zsh/zshrc-base.zsh\nalias mine=true' > $H2/.zshrc
+HOME=$H2 XDG_CONFIG_HOME= zsh $ROOT/config/install.zsh > $T/out-zshrc2 2>&1
+is 'a ~/.zshrc that sources zshrc-base.zsh is ok' "$(grep -c '^ok.*\.zshrc' $T/out-zshrc2)" 1
+is 'a ~/.zshrc that sources zshrc-base.zsh keeps its own lines' "$(tail -1 $H2/.zshrc)" 'alias mine=true'
 is 'btop theme is a link into the repo' "$(readlink $C/btop/themes/catppuccin_mocha.theme)" $ROOT/config/btop/themes/catppuccin_mocha.theme
 is 'mdfried config is a link into the repo' "$(readlink $C/mdfried/config.toml)" $ROOT/config/mdfried/config.toml
 is 'the old mdfried config is kept' "$(<$C/mdfried/config.toml.pre-symlink)" 'font_family = "mine"'
 # carapace reads specs from its config dir: $XDG_CONFIG_HOME/carapace if set,
-# else (macOS) ~/Library/Application Support/carapace
-is 'carapace focus spec is a link into the repo' "$(readlink "$H/Library/Application Support/carapace/specs/focus.yaml")" $ROOT/config/carapace/specs/focus.yaml
+# else ~/Library/Application Support/carapace on macOS, ~/.config/carapace elsewhere
+[[ $OSTYPE == darwin* ]] && carapace_dir="$H/Library/Application Support/carapace" || carapace_dir=$C/carapace
+is 'carapace focus spec is a link into the repo' "$(readlink "$carapace_dir/specs/focus.yaml")" $ROOT/config/carapace/specs/focus.yaml
 is 'carapace focus spec follows XDG_CONFIG_HOME' "$(HOME=$T/xdg XDG_CONFIG_HOME=$T/xdg/cfg zsh $ROOT/config/install.zsh >/dev/null 2>&1; readlink $T/xdg/cfg/carapace/specs/focus.yaml)" $ROOT/config/carapace/specs/focus.yaml
 is 'skhd kitty_console is a link into the repo' "$(readlink $C/skhd/kitty_console)" $ROOT/skhd/kitty_console
 is 'the old skhd kitty_console is kept' "$(<$C/skhd/kitty_console.pre-symlink)" 'old toggle'

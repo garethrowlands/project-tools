@@ -112,15 +112,29 @@ for f in open_local.py hint_menu.py open-actions.conf links.conf; do
   ln -s $PWD/kitty/$f ~/.config/kitty/$f
 done
 echo 'include links.conf' >> ~/.config/kitty/kitty.conf
-echo "source $PWD/kitty/kitty-cd-link.zsh" >> ~/.zshrc
-echo "source $PWD/zsh/functions/aliases.zsh" >> ~/.zshrc   # ls/rg/fd print hyperlinks
 ```
+
+A `~/.zshrc` from the `zsh/zshrc` template (below) already has the zsh side: `kitty-cd-link.zsh` and hyperlinking `ls`/`ll`/`tree`, `rg` and `fd`. Without it, add `source $PWD/kitty/kitty-cd-link.zsh` and `source $PWD/zsh/functions/aliases.zsh` to `~/.zshrc`.
 
 Then reload kitty's config (Cmd+Ctrl+,) and start a new shell. Needs kitty's shell integration and `micro`, `mdfried`, `yazi` on `PATH`. See `docs/kitty-links.md`.
 
 ## Unscroll after fzf-tab (`zsh/functions/fzf-tab-unscroll.zsh`)
 
 Source it from `~/.zshrc` after fzf-tab is loaded (after `source $ZSH/oh-my-zsh.sh`). It takes over Tab in kitty, outside tmux; check with `bindkey '^I'`, which should print `fzf-tab-unscroll`.
+
+## ~/.zshrc: shared base, one file per OS (`zsh/zshrc`, `zsh/zshrc-base.zsh`, `zsh/macos.zsh`, `zsh/linux.zsh`)
+
+The same split as kitty.conf below. `~/.zshrc` is the machine's own file: it sources `zsh/zshrc-base.zsh` (oh-my-zsh with p10k, fzf-tab and its unscroll, atuin, zoxide, the completion and fzf-tab styles, carapace, kitty integration, `set_kitty_title`, the eza `ls`/`ll`/`tree`, `project.zsh`, `sw.zsh`, `y`, `kitty-cd-link.zsh`), which sources `macos.zsh` or `linux.zsh` by `$OSTYPE` (`ZSHRC_OS=macos|linux` overrides). Its own lines go after that; work-only settings (the Athena proxy aliases, the `npm` wrapper that reads a GitLab token from 1Password, `no_proxy`) live only there, never in the public repo. Every optional tool is checked for first: oh-my-zsh gets only the plugins that are installed (and whose command is on `PATH`, for those that complain without it), p10k falls back to robbyrussell, and without oh-my-zsh the base runs `compinit` and sets `HISTFILE` itself, so a new machine has a working shell before it has the tools.
+
+`zsh config/install.zsh` writes `~/.zshrc` from the template only where there is none, pointing it at this checkout; an existing one is left alone. To switch a machine over, copy the template to a temp file, add the machine's own lines to it, and compare:
+
+```zsh
+cp zsh/zshrc /tmp/new.zshrc   # then add this machine's own lines
+zsh/zshrc-diff /tmp/new.zshrc # PATH, options, aliases, functions, zstyles, bindkeys, hooks, env
+cp ~/.zshrc ~/.zshrc.pre-template && cp /tmp/new.zshrc ~/.zshrc
+```
+
+On Ubuntu, `config/install-ubuntu-packages.sh` installs oh-my-zsh (with `--keep-zshrc`), p10k and the plugins, atuin, direnv, and carapace and yazi from their GitHub releases. A machine without `~/.p10k.zsh` gets p10k's setup wizard at the first prompt; copy another machine's `~/.p10k.zsh` instead to match it.
 
 ## kitty.conf: shared base, one file per OS (`kitty/kitty-base.conf`, `kitty/macos.conf`, `kitty/linux.conf`)
 
@@ -129,7 +143,7 @@ kitty's own settings are kept in the repo and shared between machines. `~/.confi
 ```
 include kitty-base.conf      # everything that is the same everywhere
 include ${KITTY_OS}.conf     # macos.conf or linux.conf: kitty_mod and the OS-specific keys and options
-# machine-local overrides below (e.g. open_url_with wslview on WSL)
+# machine-local overrides below (e.g. open_url_with /mnt/c/Windows/explorer.exe on WSL: wslu is not packaged for Ubuntu 26.04)
 ```
 
 `config/install.zsh` links the three files into `~/.config/kitty`, along with what `kitty-base.conf` includes or names (`links.conf`, `open-actions.conf`, `open_local.py`, `hint_menu.py`, `shaders.conf` and the shaders, `tab_bar.py`, and `focus_watcher.py` under the name of the base's `watcher` line), so the manual steps in the sections below are only needed on a machine not using the shared config. It writes `kitty.conf` from the `kitty/kitty.conf` template only where there is none: an existing `kitty.conf` is never touched. To switch an existing machine over:
@@ -142,7 +156,7 @@ cp kitty/kitty.conf ~/.config/kitty/kitty.conf
 
 then reload kitty's config. `kitty/config-diff` compares kitty's effective config (every option and every resolved key and mouse binding, dumped by `kitty/config_dump.py`) for your config directory as it is and with the repo's files in place, on a symlinked copy in a temp dir. Run it again after editing the shared files to see exactly what changes. To go back, copy the backup over `kitty.conf` and reload.
 
-On Linux `kitty_mod` is `ctrl+shift`, so the base's `kitty_mod+shift+X` bindings would be the same keys as `kitty_mod+X`; `linux.conf` moves them to `kitty_mod+alt+X` (Ctrl+Alt+Shift). `switch-project` is `kitty_mod+grave` (no § key) and `window` is `kitty_mod+tab` (Windows takes Alt+Tab). `kitty/tests/test_config.py` checks the bindings each OS file exists for, loading the template as each OS. `shaders.conf` is included by `macos.conf`, not the base: on demi (WSL) the shaders are too slow. A Linux machine whose GPU copes can add `include shaders.conf` to its own `kitty.conf`. `micro-keys.conf` (also included by `macos.conf`) is not in the repo yet; it lives in `~/.config/kitty` only.
+On Linux `kitty_mod` is `ctrl+shift`, so the base's `kitty_mod+shift+X` bindings would be the same keys as `kitty_mod+X`; `linux.conf` moves them to `kitty_mod+alt+X` (Ctrl+Alt+Shift). `switch-project` is `kitty_mod+grave` (no § key) and `window` is `alt+grave` (Windows takes Alt+Tab, and `kitty_mod+tab` is kitty's previous tab). `kitty/tests/test_config.py` checks the bindings each OS file exists for, loading the template as each OS. `shaders.conf` is included by `macos.conf`, not the base: on demi (WSL) the shaders are too slow. A Linux machine whose GPU copes can add `include shaders.conf` to its own `kitty.conf`, above `include ${KITTY_OS}.conf`: `shaders.conf` sets macOS's `hide_window_decorations titlebar-and-corners`, and `linux.conf`'s setting has to come after it to win. `linux.conf` sets `hide_window_decorations yes` for WSLg. There, kitty's frame is drawn on the Linux side, with an invisible shadow margin that Windows counts as part of the window, and Win+arrow snapping came out unreliable. Without it, Windows' own snapping places kitty exactly. Placing the window from another Windows program (AutoHotkey's `WinMove`, `SetWindowPos`, `SetWindowPlacement`) was tried and doesn't work. WSLg passes only Windows' own snap, maximise and restore through to Linux; a plain move makes Windows stretch or crop the picture Linux last drew. `micro-keys.conf` (also included by `macos.conf`) is not in the repo yet; it lives in `~/.config/kitty` only.
 
 ## Colour theme (`kitty/themes/`, `zsh/functions/theme.zsh`)
 

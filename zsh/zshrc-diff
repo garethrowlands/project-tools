@@ -1,0 +1,59 @@
+#!/usr/bin/env zsh
+# zshrc-diff NEW_ZSHRC [OLD_ZSHRC] — what would change if NEW_ZSHRC replaced
+# OLD_ZSHRC (default ~/.zshrc). Starts a login interactive zsh with each
+# (~/.zshenv and ~/.zprofile still read) and diffs what each shell ends up
+# with: PATH, options, aliases, functions, completions, zstyles, key bindings,
+# hooks and exported variables. Prints nothing and exits 0 if they match,
+# else prints a unified diff and exits 1.
+#
+# Use it before switching a machine's ~/.zshrc over to the zsh/zshrc template:
+#   cp zsh/zshrc /tmp/new.zshrc     # then add the machine's own lines to it
+#   zsh/zshrc-diff /tmp/new.zshrc
+
+(( $# >= 1 && $# <= 2 )) || { print -u2 "usage: ${0:t} NEW_ZSHRC [OLD_ZSHRC]"; exit 2 }
+new=${1:A} old=${${2:-$HOME/.zshrc}:A}
+for f in $new $old; do
+  [[ -r $f ]] || { print -u2 "${0:t}: can't read $f"; exit 2 }
+done
+
+T=$(mktemp -d)
+trap 'rm -rf $T' EXIT
+
+# Variables that differ from one shell to the next whatever the zshrc says.
+dump='
+  print "## PATH"; print -rl -- $path
+  print "## options"; setopt
+  print "## aliases"; alias
+  print "## functions"; print -rl -- ${(ok)functions}
+  print "## completions"; for k in ${(ok)_comps}; print -r -- "$k ${_comps[$k]}"
+  print "## zstyle"; zstyle -L
+  print "## bindkey"; bindkey
+  print "## hooks"
+  print -r -- "precmd: $precmd_functions"
+  print -r -- "preexec: $preexec_functions"
+  print -r -- "chpwd: $chpwd_functions"
+  print "## variables"
+  for k in ${(ok)parameters[(R)*export*]} HISTFILE HISTSIZE SAVEHIST; do
+    [[ $k == (ZDOTDIR|SHLVL|_|PWD|OLDPWD|ATUIN_SESSION|ATUIN_HISTORY_ID|_ZSHRC_DIFF_*) ]] && continue
+    print -r -- "$k=${(q+)${(P)k}}"
+  done
+'
+
+for side in old new; do
+  d=$T/$side; mkdir -p $d
+  print -r -- '[[ -r ~/.zshenv ]] && source ~/.zshenv' > $d/.zshenv
+  print -r -- '[[ -r ~/.zprofile ]] && source ~/.zprofile' > $d/.zprofile
+  print -r -- '[[ -r ~/.zlogin ]] && source ~/.zlogin' > $d/.zlogin
+  cp ${(P)side} $d/.zshrc
+  ZDOTDIR=$d zsh -l -i -c $dump > $T/$side.out 2> $T/$side.err </dev/null
+  # The zshrc's own path appears in some values (e.g. the ZDOTDIR copy).
+  sed -i.bak "s|$d|ZDOTDIR|g" $T/$side.out
+done
+
+{
+  diff -u --label "old: $old" --label "new: $new" $T/old.out $T/new.out
+  diff -u --label "old stderr" --label "new stderr" $T/old.err $T/new.err
+} > $T/diff
+[[ -s $T/diff ]] || exit 0
+cat $T/diff
+exit 1
