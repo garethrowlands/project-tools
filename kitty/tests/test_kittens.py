@@ -961,21 +961,23 @@ del fmt.fg.tab_data
 check('tab title: the marker is on the second line', tb.draw_title({'tab_id': 7, 'fmt': fmt, 'title': 'github.com/me/proj'}) == f'g/m/proj\n{red}!{back}')
 
 
-# tab_bar.py: the activity symbol, for windows without an agent only
+# tab_bar.py: the activity symbol, on the line of a window without an agent
 def tab_activity(symbol, *windows):
     # each window is (agent state or '', has activity)
-    tab = [type('W', (), {'user_vars': {'agent_state': s} if s else {}, 'has_activity_since_last_focus': a})() for s, a in windows]
+    child = type('Child', (), {'foreground_processes': [{'cmdline': ['zsh']}]})()
+    tab = [type('W', (), {'user_vars': {'agent_state': s} if s else {}, 'has_activity_since_last_focus': a, 'child': child})() for s, a in windows]
     tb.get_boss = lambda: type('Boss', (), {'tab_for_id': lambda self, tab_id: tab})()
-    tb.get_options = lambda: type('Opts', (), {'tab_activity_symbol': symbol, 'active_tab_font_style': (False, False), 'inactive_tab_font_style': (False, False)})()
+    tb.get_options = lambda: type('Opts', (), {'tab_activity_symbol': symbol, 'tab_title_max_lines': 6, 'active_tab_font_style': (False, False), 'inactive_tab_font_style': (False, False)})()
     return tb.draw_title({'tab_id': 7, 'fmt': fmt, 'title': 't'})
 
 
 plain_red = fmt.fg.red
-check('activity: a window without an agent shows the symbol', tab_activity('>', ('', True), ('', False)) == f'{plain_red}><tab>t', repr(tab_activity('>', ('', True), ('', False))))
-check('activity: an agent\'s activity does not count', tab_activity('>', ('idle', True), ('working', True), ('', False)) == f't\n{yellow}…{back}')
-check('activity: it stays on the first line, the marker is on the second', tab_activity('>', ('working', True), ('', True)) == f'{plain_red}><tab>t\n{yellow}…{back}')
-check('activity: nothing without activity', tab_activity('>', ('', False)) == 't')
-check('activity: nothing when the symbol is off', tab_activity(None, ('', True)) == 't' and tab_activity('', ('', True)) == 't')
+check('activity: a window without an agent shows the symbol on its line', tab_activity('>', ('', True), ('', False)) == f't\n{plain_red}><tab>zsh\n zsh', repr(tab_activity('>', ('', True), ('', False))))
+check('activity: an agent\'s activity does not count', tab_activity('>', ('idle', True), ('working', True)) == f't\n claude\n{yellow}…{back}', repr(tab_activity('>', ('idle', True), ('working', True))))
+check('activity: not on the title line', tab_activity('>', ('', True)).split('\n')[0] == 't')
+check('activity: nothing without activity', tab_activity('>', ('', False)) == 't\n zsh')
+check('activity: nothing when the symbol is off', '>' not in tab_activity(None, ('', True)) and tab_activity('', ('', True)) == 't\n zsh')
+tb.get_options = lambda: type('Opts', (), {'tab_bar_edge': _LEFT})()
 
 
 # tab_bar.py: the second line of a vertical tab: the session title of the most pressing agent, else a running command
@@ -1015,7 +1017,7 @@ check('tab marker: background is dim, halfway to the background',
       tb.state_marker({'fmt': real_fmt, 'tab_id': 7}, 'background') == f'{tab_fg._8f9faf}◦{tab_fg._ffffff}', repr(tb.state_marker({'fmt': real_fmt, 'tab_id': 7}, 'background')))
 check('line 2: an idle agent with no title is just "claude"', second_line(TW('idle', '', '5')) == ' claude')
 check('line 2: a command running in a window with no agent', second_line(TW(), TW(prompt=False, cmd='pnpm dev')) == ' pnpm dev')
-check('line 2: the active window\'s command first', (lambda a: second_line(TW(prompt=False, cmd='tail -f log'), a, active=a))(TW(prompt=False, cmd='pnpm   dev')) == ' pnpm dev')
+check('line 2: the single line is the first command, the active window\'s first', (lambda a: second_line(TW(prompt=False, cmd='tail -f log'), a, active=a))(TW(prompt=False, cmd='pnpm   dev')) == ' <b>pnpm dev</b>', repr((lambda a: second_line(TW(prompt=False, cmd='tail -f log'), a, active=a))(TW(prompt=False, cmd='pnpm   dev'))))
 tb.get_options = lambda: type('Opts', (), {'tab_title_max_length': 10, 'active_tab_font_style': (False, False), 'inactive_tab_font_style': (False, False)})()
 check('line 2: a long title is cut to leave room for +N', second_line(TW('working', 'abcdefghijklmnop', '5'), TW('idle', 'x', '1')) == cy('abcde… +1', W), repr(second_line(TW('working', 'abcdefghijklmnop', '5'), TW('idle', 'x', '1'))))
 check('line 2: a short title is left alone', second_line(TW('working', 'abc', '5'), TW('idle', 'x', '1')) == cy('abc +1', W))
@@ -1046,7 +1048,7 @@ def lines(*windows, active=None):
 
 
 check('lines: an agent each, the most pressing first',
-      lines(TW('working', 'Build', '5'), TW('blocked', 'Fix', '1'), TW('done', 'Ship', '3')) == [cy('Fix', B), cy('Ship', D), cy('Build', W)],
+      lines(TW('working', 'Build', '5'), TW('blocked', 'Fix', '1'), TW('done', 'Ship', '3')) == [cy('Build', W), cy('Fix', B), cy('Ship', D)],
       lines(TW('working', 'Build', '5'), TW('blocked', 'Fix', '1'), TW('done', 'Ship', '3')))
 check('lines: more than fit end with how many more',
       lines(TW('blocked', 'A', '1'), TW('done', 'B', '2'), TW('working', 'C', '3'), TW('working', 'D', '4'), TW('idle', 'E', '5'))
@@ -1061,7 +1063,7 @@ check('lines: an idle agent with no title is "claude", lined up', lines(TW('work
 check('lines: an untitled working agent shows just its marker', lines(TW('working', '', '5'), TW('idle', 'Named', '1')) == [cy('', W), cy('Named', ' ')], lines(TW('working', '', '5'), TW('idle', 'Named', '1')))
 check('lines: a left-over agent_hint is not shown', lines(TW('working', '', '5', hint='fix it')) == [cy('', W)], lines(TW('working', '', '5', hint='fix it')))
 check('lines: two untitled idle agents', lines(TW('idle', '', '5'), TW('idle', '', '1')) == [' claude', ' claude'])
-check('lines: commands follow the agents', lines(TW(prompt=False, cmd='pnpm dev'), TW('working', 'A', '5')) == [cy('A', W), ' pnpm dev'])
+check('lines: windows are in window order', lines(TW(prompt=False, cmd='pnpm dev'), TW('working', 'A', '5')) == [' pnpm dev', cy('A', W)])
 check('lines: commands alone have the gutter too', lines(TW(prompt=False, cmd='pnpm dev'), TW(prompt=False, cmd='tail -f log')) == [' pnpm dev', ' tail -f log'])
 check('lines: commands past the last line are counted too',
       lines(TW('working', 'A', '5'), TW(prompt=False, cmd='a'), TW(prompt=False, cmd='b'), TW(prompt=False, cmd='c')) == [cy('A', W), ' a', ' +2 more'])
@@ -1069,8 +1071,21 @@ check('lines: a shell at a prompt shows its name', lines(TW(proc='-zsh')) == [' 
 check('lines: a path to the shell is cut to its name', lines(TW(proc='/bin/fish')) == [' fish'])
 check('lines: a running command beats the process name', lines(TW(prompt=False, cmd='pnpm dev', proc='node')) == [' pnpm dev'])
 check('lines: with no command reported, the running process', lines(TW(prompt=False, proc='sleep')) == [' sleep'])
-check('lines: commands, then shells at a prompt', lines(TW(proc='zsh'), TW(prompt=False, cmd='pnpm dev', proc='zsh')) == [' pnpm dev', ' zsh'])
-check('lines: agents, then shells', lines(TW('working', 'A', '5'), TW(proc='zsh')) == [cy('A', W), ' zsh'])
+check('lines: commands, then shells at a prompt', lines(TW(proc='zsh'), TW(prompt=False, cmd='pnpm dev', proc='zsh')) == [' zsh', ' pnpm dev'])
+check('lines: agents and shells, in window order', lines(TW(proc='zsh'), TW('working', 'A', '5')) == [' zsh', cy('A', W)])
+f1, f2, f3 = TW('working', 'A', '5'), TW(proc='zsh'), TW('blocked', 'B', '1')
+check('focus: the focused window\'s line is bold, the others not', lines(f1, f2, f3, active=f2) == [cy('A', W), ' <b>zsh</b>', cy('B', B)], lines(f1, f2, f3, active=f2))
+check('focus: no focused window, no bold', '<b>' not in ''.join(l.replace(W, '').replace(B, '') for l in lines(f1, f2, f3)))
+fmt.fg.tab_data = type('TabData', (), {'is_active': True})()
+tb.get_options = lambda: type('Opts', (), {'tab_title_max_lines': 4, 'tab_title_max_length': 20,
+                                           'active_tab_font_style': (True, False), 'inactive_tab_font_style': (False, False)})()
+check('focus: in a bold tab the others are set to normal weight', lines(f1, f2, active=f2) == [f'{yellow}…<tab></b>A', ' <b>zsh'], lines(f1, f2, active=f2))
+del fmt.fg.tab_data
+tb.get_options = lambda: type('Opts', (), {'tab_title_max_lines': 4, 'tab_title_max_length': 20,
+                                           'active_tab_font_style': (False, False), 'inactive_tab_font_style': (False, False)})()
+many = [TW(proc='zsh'), TW('working', 'C', '3'), TW('done', 'D', '4'), TW(proc='fish')]
+check('focus: the focused window keeps a line when there is no room, with the most pressing, in window order',
+      lines(*many, active=many[0]) == [' <b>zsh</b>', cy('D', D), ' +2 more'], lines(*many, active=many[0]))
 check('lines: a window with no process to name says nothing', lines(TW(), TW(proc='zsh'))[0] == ' zsh' and len(lines(TW(), TW(proc='zsh'))) == 1)
 check('lines: nothing to say is no lines', second_line(TW(), TW(cmd='ls')) == '')
 check('lines: a long title is cut to the width less the marker', lines(TW('working', 'abcdefghijklmnopqrstuvwxyz', '5')) == [cy('abcdefghijklmnopqr…', W)],
