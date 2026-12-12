@@ -31,7 +31,7 @@ they ran it from onto a `project-tools` tab. This change makes it finish the job
 1. The current window can be moved to its project's tab. It is applied last, and
    afterwards focus goes to the tab it landed in.
 2. Tabs titled with a path (or untitled) that belong to a project are renamed to the bare
-   project name, as `switch-project` names its tabs. A later run is then unambiguous, and
+   project name (unless the path already ends in it: the tab bar shows that as the name), as `switch-project` names its tabs. A later run is then unambiguous, and
    two tabs for one project (e.g. the two `KITS-App_ATG-Dev` tabs) merge reliably.
 3. A tab with a tie between projects is no longer always left alone: a tied project that
    already has a home tab elsewhere is discounted (its windows leave for that home); if

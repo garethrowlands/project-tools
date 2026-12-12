@@ -963,7 +963,18 @@ def test_system_prompt_says_claude_windows_in_one_project_are_not_duplicates():
 
 def test_plan_renames_path_title():
     module = load_module()
-    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="github.com/me/a")]) == {1: "a"}
+    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="github.com/me/old-name")]) == {1: "a"}
+
+
+def test_plan_renames_path_ending_in_the_project_name_kept():
+    module = load_module()
+    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="/Users/me/p/a")]) == {}
+
+
+def test_plan_renames_untitled_path_ending_in_the_project_name_kept():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="/p/a", overridden=False, active=True)]
+    assert module.plan_renames(windows) == {}
 
 
 def test_plan_renames_untitled_tab():

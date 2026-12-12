@@ -318,15 +318,16 @@ def plan_moves(windows: list[dict]) -> dict[int, int | str]:
 
 def plan_renames(windows: list[dict]) -> dict[int, str]:
     """{window_id: new_tab_name} for each project's home tab that is untitled, or titled
-    with a path, and isn't already the bare project name. The window is a non-overlay one
-    of the project in its home tab (lowest id)."""
+    with a path, and isn't already the bare project name. A path ending in the project
+    name is left: the tab bar shows it as that name already. The window is a non-overlay
+    one of the project in its home tab (lowest id)."""
     _, homes = _plan(windows)
     renames: dict[int, str] = {}
     for label, tab_id in homes.items():
         members = [w for w in windows if w["tab_id"] == tab_id]
         first = members[0]
         title = first.get("tab_title") or ""
-        if title == label:
+        if tab_name(title) == label:
             continue
         if first.get("tab_title_overridden", True) and title and "/" not in title:
             continue
