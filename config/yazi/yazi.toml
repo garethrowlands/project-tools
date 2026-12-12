@@ -8,3 +8,18 @@ group = "git"
 url   = "*/"
 run   = "git"
 group = "git"
+
+# Preview Markdown rendered, with glow.
+[[plugin.prepend_previewers]]
+url = "*.md"
+run = 'piper -- CLICOLOR_FORCE=1 glow -w=$w -s=dark "$1"'
+
+# Big enough not to cap previews (puml fits the pane; zoom enlarges into it).
+[preview]
+max_width  = 4000
+max_height = 4000
+
+# Preview PlantUML files as the rendered diagram (plugins/puml.yazi).
+[[plugin.prepend_previewers]]
+url = "*.{puml,plantuml,pu}"
+run = "puml"

@@ -18,6 +18,16 @@ use = "yazi-rs/plugins:toggle-pane"
 rev = "bebf713"
 hash = "5b2fbef7d1513ce38ff72623a071a5e"
 
+[[plugin.deps]]
+use = "yazi-rs/plugins:zoom"
+rev = "bebf713"
+hash = "558bbb58e3dd36d488280a8f10e7b904"
+
+[[plugin.deps]]
+use = "yazi-rs/plugins:piper"
+rev = "bebf713"
+hash = "d1e0499cae5f3aeb628c267616d4b682"
+
 [[flavor.deps]]
 use = "yazi-rs/flavors:catppuccin-mocha"
 rev = "38c08d8"

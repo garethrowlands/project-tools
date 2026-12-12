@@ -73,6 +73,7 @@ is 'the old mdfried config is kept' "$(<$C/mdfried/config.toml.pre-symlink)" 'fo
 for f in init.lua yazi.toml keymap.toml theme.toml package.toml; do
   is "yazi $f is a link into the repo" "$(readlink $C/yazi/$f)" $ROOT/config/yazi/$f
 done
+is 'yazi puml plugin is a link into the repo' "$(readlink $C/yazi/plugins/puml.yazi)" $ROOT/config/yazi/plugins/puml.yazi
 # carapace reads specs from its config dir: $XDG_CONFIG_HOME/carapace if set,
 # else ~/Library/Application Support/carapace on macOS, ~/.config/carapace elsewhere
 [[ $OSTYPE == darwin* ]] && carapace_dir="$H/Library/Application Support/carapace" || carapace_dir=$C/carapace

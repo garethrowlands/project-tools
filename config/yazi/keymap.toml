@@ -18,3 +18,13 @@ desc = "Maximize or restore the preview pane"
 on   = ["g", "i"]
 run  = 'shell -- ide "$1"'
 desc = "Open the hovered path's project in the IDE"
+
+[[mgr.prepend_keymap]]
+on   = "+"
+run  = "plugin zoom 5"
+desc = "Zoom in the hovered image"
+
+[[mgr.prepend_keymap]]
+on   = "-"
+run  = "plugin zoom -5"
+desc = "Zoom out the hovered image"

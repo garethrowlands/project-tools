@@ -91,6 +91,8 @@ link $ROOT/config/mdfried/config.toml $CONFIG/mdfried/config.toml
 for f in init.lua yazi.toml keymap.toml theme.toml package.toml; do
   link $ROOT/config/yazi/$f $CONFIG/yazi/$f
 done
+# Our own previewer plugin; the others come from package.toml.
+link $ROOT/config/yazi/plugins/puml.yazi $CONFIG/yazi/plugins/puml.yazi
 # carapace (the zsh completer) reads specs from its own config dir: under
 # $XDG_CONFIG_HOME if set, else Go's user config dir (on macOS
 # ~/Library/Application Support). focus.yaml completes zsh/bin/focus.
