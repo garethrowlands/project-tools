@@ -306,42 +306,86 @@ def plan_moves(windows: list[dict]) -> dict[int, int | str]:
 
     One tab per project. A project's home is a tab it owns: one titled with its name,
     or else one where it has more windows than any other project. Of several, a titled
-    one, then the one with most of its windows (lowest id on a tie). A window elsewhere moves to the home,
-    as a tab id. A window sitting in a tab another project owns, when its own project
-    has no home, goes to `"new:<project>"`: one new tab per project, which the caller
-    creates and titles. A tab nobody owns is left alone.
+    one, then the one with most of its windows (lowest id on a tie). A tab where
+    projects tie is owned by the one of them with no home elsewhere, if exactly one
+    such. A window elsewhere moves to the home, as a tab id. A window sitting in a tab
+    another project owns, when its own project has no home, goes to `"new:<project>"`:
+    one new tab per project, which the caller creates and titles. A tab nobody owns is
+    left alone.
     """
+    return _plan(windows)[0]
+
+
+def plan_renames(windows: list[dict]) -> dict[int, str]:
+    """{window_id: new_tab_name} for each project's home tab that is untitled, or titled
+    with a path, and isn't already the bare project name. The window is a non-overlay one
+    of the project in its home tab (lowest id)."""
+    _, homes = _plan(windows)
+    renames: dict[int, str] = {}
+    for label, tab_id in homes.items():
+        members = [w for w in windows if w["tab_id"] == tab_id]
+        first = members[0]
+        title = first.get("tab_title") or ""
+        if title == label:
+            continue
+        if first.get("tab_title_overridden", True) and title and "/" not in title:
+            continue
+        carriers = [w["id"] for w in members if project_label(w) == label and not w.get("is_overlay")]
+        if carriers:
+            renames[min(carriers)] = label
+    return renames
+
+
+def _plan(windows: list[dict]) -> tuple[dict[int, int | str], dict[str, int]]:
+    """plan_moves' moves, and the home tab of each project that has one."""
     labels = {project_label(w) for w in windows}
     by_tab: dict[int, list[dict]] = {}
     for w in windows:
         by_tab.setdefault(w["tab_id"], []).append(w)
 
-    def owner(tab_id: int) -> str | None:
-        members = by_tab[tab_id]
+    owners: dict[int, str | None] = {}
+    ties: dict[int, set[str]] = {}
+    for tab_id, members in by_tab.items():
         title = tab_label(members)
+        counts = Counter(project_label(w) for w in members).most_common()
         if title in labels:
-            return title
-        counts = Counter(project_label(w) for w in members).most_common(2)
-        if len(counts) == 1 or counts[0][1] > counts[1][1]:
-            return counts[0][0]
-        return None
+            owners[tab_id] = title
+        elif len(counts) == 1 or counts[0][1] > counts[1][1]:
+            owners[tab_id] = counts[0][0]
+        else:
+            owners[tab_id] = None
+            ties[tab_id] = {label for label, n in counts if n == counts[0][1]}
 
-    owners = {tab_id: owner(tab_id) for tab_id in by_tab}
+    def find_homes() -> dict[str, int]:
+        homes: dict[str, int] = {}
+        for label in labels:
+            counts = Counter(w["tab_id"] for w in windows
+                             if project_label(w) == label and owners[w["tab_id"]] == label)
+            titled = lambda tab: tab_label(by_tab[tab]) == label  # noqa: E731
+            if counts:
+                homes[label] = min(counts, key=lambda tab: (not titled(tab), -counts[tab], tab))
+        return homes
+
+    homes = find_homes()
+    if ties:
+        for tab_id, tied in ties.items():
+            homeless = {label for label in tied if label not in homes}
+            if len(homeless) == 1:
+                owners[tab_id] = next(iter(homeless))
+        homes = find_homes()
 
     moves: dict[int, int | str] = {}
     for label in sorted(labels):
-        members = [w for w in windows if project_label(w) == label]
-        counts = Counter(w["tab_id"] for w in members if owners[w["tab_id"]] == label)
-        titled = lambda tab: tab_label(by_tab[tab]) == label  # noqa: E731
-        home = min(counts, key=lambda tab: (not titled(tab), -counts[tab], tab)) if counts else None
-        for w in members:
-            tab_owner = owners[w["tab_id"]]
+        home = homes.get(label)
+        for w in windows:
+            if project_label(w) != label:
+                continue
             if home is not None:
                 if w["tab_id"] != home:
                     moves[w["id"]] = home
-            elif tab_owner not in (None, label):
+            elif owners[w["tab_id"]] not in (None, label):
                 moves[w["id"]] = f"new:{label}"
-    return moves
+    return moves, homes
 
 
 # ── Claude call (close/keep only) ───────────────────────────────────────────
@@ -510,13 +554,25 @@ def merge_actions(windows: list[dict], recommendations: dict, moves: dict[int, i
     return final
 
 
-CURRENT_WINDOW_REASON = "current window — never auto-closed/moved"
+CURRENT_WINDOW_REASON = "current window — never auto-closed"
 CURRENT_WINDOW_MARKER = "· YOU ARE HERE"
 
 
+def merge_renames(final_rows: list[dict], windows: list[dict], renames: dict[int, str]) -> list[dict]:
+    """Append a "rename" row for each of `renames` ({window_id: new tab name})."""
+    for window_id, name in renames.items():
+        final_rows.append({
+            "id": window_id, "action": "rename", "target_tab": name,
+            "reason": f"name the tab {name}", "label": f"{name} tab",
+            "claude_state": None, "running": [], "is_overlay": False, "planned_move": None,
+        })
+    return final_rows
+
+
 def protect_current_window(final_rows: list[dict], current_window_id: int | None) -> list[dict]:
-    """Hard-override the row for `current_window_id` to "keep", regardless of the model's
-    recommendation or a planned move.
+    """The row for `current_window_id` may be moved but is never closed: a "close" becomes
+    the window's planned move if it has one, else a "keep"; a "keep" stays a keep (with the
+    reason); a "move" is left alone. The row is marked as the current window.
 
     `is_focused` in `kitty @ ls` is per-tab, not "the window the user is using right now" -
     the real current window (the one under this overlay) actually reads is_focused=False, so
@@ -527,10 +583,11 @@ def protect_current_window(final_rows: list[dict], current_window_id: int | None
     if current_window_id is None:
         return final_rows
     for r in final_rows:
-        if r["id"] == current_window_id:
-            r["action"] = "keep"
-            r["target_tab"] = None
-            r["reason"] = CURRENT_WINDOW_REASON
+        if r["id"] == current_window_id and r["action"] != "rename":
+            if r["action"] == "close":
+                _decline_close(r, CURRENT_WINDOW_REASON)
+            elif r["action"] == "keep":
+                r["reason"] = CURRENT_WINDOW_REASON
             if CURRENT_WINDOW_MARKER not in r["label"]:
                 r["label"] = f"{r['label']} {CURRENT_WINDOW_MARKER}"
     return final_rows
@@ -568,7 +625,7 @@ def protect_running_processes(final_rows: list[dict]) -> list[dict]:
     return final_rows
 
 
-_ACTION_ORDER = {"close": 0, "move": 0, "keep": 1}
+_ACTION_ORDER = {"rename": 0, "close": 0, "move": 0, "keep": 1}
 
 
 def _sorted_rows(final_rows: list[dict]) -> list[dict]:
@@ -585,6 +642,8 @@ def to_fzf_tsv(final_rows: list[dict]) -> str:
             continue
         if r["action"] == "close":
             tag = "[CLOSE]"
+        elif r["action"] == "rename":
+            tag = f"[RENAME tab→{r['target_tab']}]"
         elif isinstance(r["target_tab"], str):
             tag = f"[MOVE→new {r['target_tab'].removeprefix('new:')} tab]"
         else:
@@ -597,7 +656,7 @@ def to_fzf_tsv(final_rows: list[dict]) -> str:
 def render_dry_run(final_rows: list[dict]) -> str:
     lines = []
     for r in _sorted_rows(final_rows):
-        lines.append(f"{r['action']:5s} {r['label']:40s} {r['reason']}")
+        lines.append(f"{r['action']:6s} {r['label']:40s} {r['reason']}")
     return "\n".join(lines)
 
 
@@ -605,7 +664,7 @@ def render_dry_run(final_rows: list[dict]) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Recommend close/move/keep for open kitty windows.")
+    parser = argparse.ArgumentParser(description="Recommend close/move/rename/keep for open kitty windows.")
     parser.add_argument("--kitty-ls", help="Path to `kitty @ ls` JSON (default: read stdin)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Anthropic model to use")
     parser.add_argument("--dry-run", action="store_true", help="Print a human-readable table instead of TSV")
@@ -644,6 +703,7 @@ def main() -> None:
     final_rows = protect_active_agents(final_rows)
     final_rows = protect_running_processes(final_rows)
     final_rows = protect_current_window(final_rows, args.current_window_id)
+    final_rows = merge_renames(final_rows, windows, plan_renames(windows))
 
     if args.dry_run:
         print(render_dry_run(final_rows))
@@ -652,7 +712,7 @@ def main() -> None:
     tsv = to_fzf_tsv(final_rows)
     if not tsv:
         print(
-            f"tidy-windows: {len(final_rows)} window(s) reviewed — nothing to close or move",
+            f"tidy-windows: {len(final_rows)} window(s) reviewed — nothing to close, move or rename",
             file=sys.stderr,
         )
         return

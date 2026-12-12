@@ -500,6 +500,52 @@ def test_plan_moves_worktree_window_goes_to_main_projects_tab():
     assert module.plan_moves(windows) == {2: 1}
 
 
+def test_plan_moves_tied_tab_goes_to_the_one_project_without_a_home():
+    module = load_module()
+    windows = [
+        _w(1, 1, "/p/a", tab_title="a"),
+        _w(2, 2, "/p/a"),
+        _w(3, 2, "/p/b"),
+        _w(4, 3, "/p/b"),
+        _w(5, 3, "/p/c"),
+        _w(6, 4, "/p/c", tab_title="c"),
+    ]
+    assert module.plan_moves(windows) == {2: 1, 4: 2, 5: 4}
+
+
+def test_plan_moves_tab_tied_between_projects_that_both_have_homes_stays_unowned():
+    module = load_module()
+    windows = [
+        _w(1, 1, "/p/a", tab_title="a"),
+        _w(2, 2, "/p/b", tab_title="b"),
+        _w(3, 3, "/p/a"),
+        _w(4, 3, "/p/b"),
+    ]
+    assert module.plan_moves(windows) == {3: 1, 4: 2}
+
+
+def test_plan_moves_tab_tied_between_projects_with_no_homes_is_left_alone():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a"), _w(2, 1, "/p/b")]
+    assert module.plan_moves(windows) == {}
+
+
+def _nogit(id, tab_id, cwd, tab_title=""):
+    return {**_w(id, tab_id, cwd, tab_title=tab_title), "git": None}
+
+
+def test_plan_moves_non_git_windows_group_by_directory():
+    module = load_module()
+    windows = [_nogit(1, 1, "/p/notes", tab_title="notes"), _nogit(2, 2, "/p/notes")]
+    assert module.plan_moves(windows) == {2: 1}
+
+
+def test_plan_moves_non_git_stray_goes_to_a_tab_named_for_its_directory():
+    module = load_module()
+    windows = [_nogit(1, 1, "/p/notes", tab_title="notes"), _nogit(2, 1, "/p/misc")]
+    assert module.plan_moves(windows) == {2: "new:misc"}
+
+
 # --- advise / OUTPUT_SCHEMA ---
 
 
@@ -742,12 +788,33 @@ def test_protect_current_window_overrides_close():
     assert module.CURRENT_WINDOW_MARKER in result[0]["label"]
 
 
-def test_protect_current_window_overrides_move():
+def test_protect_current_window_leaves_a_move_alone():
     module = load_module()
     rows = [{"id": 1, "action": "move", "target_tab": 2, "reason": "consolidate", "label": "proj > win (idle)"}]
     result = module.protect_current_window(rows, 1)
+    assert result[0]["action"] == "move"
+    assert result[0]["target_tab"] == 2
+    assert result[0]["reason"] == "consolidate"
+    assert module.CURRENT_WINDOW_MARKER in result[0]["label"]
+
+
+def test_protect_current_window_close_with_a_planned_move_becomes_that_move():
+    module = load_module()
+    rows = [{"id": 1, "action": "close", "target_tab": None, "reason": "stale", "label": "a",
+             "planned_move": (2, "consolidate")}]
+    result = module.protect_current_window(rows, 1)
+    assert result[0]["action"] == "move"
+    assert result[0]["target_tab"] == 2
+    assert module.CURRENT_WINDOW_MARKER in result[0]["label"]
+
+
+def test_protect_current_window_close_without_a_move_becomes_keep():
+    module = load_module()
+    rows = [{"id": 1, "action": "close", "target_tab": None, "reason": "stale", "label": "a",
+             "planned_move": None}]
+    result = module.protect_current_window(rows, 1)
     assert result[0]["action"] == "keep"
-    assert result[0]["target_tab"] is None
+    assert result[0]["reason"] == module.CURRENT_WINDOW_REASON
 
 
 def test_protect_current_window_leaves_other_rows_alone():
@@ -872,7 +939,7 @@ def test_main_prints_stderr_message_when_nothing_actionable(tmp_path, monkeypatc
     module.main()
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "nothing to close or move" in captured.err
+    assert "nothing to close, move or rename" in captured.err
 
 
 def test_cli_default_model_is_haiku():
@@ -889,3 +956,88 @@ def test_cli_default_model_is_haiku():
 def test_system_prompt_says_claude_windows_in_one_project_are_not_duplicates():
     module = load_module()
     assert "never duplicates" in module.SYSTEM_PROMPT
+
+
+# ── rename project home tabs ─────────────────────────────────────────────────
+
+
+def test_plan_renames_path_title():
+    module = load_module()
+    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="github.com/me/a")]) == {1: "a"}
+
+
+def test_plan_renames_untitled_tab():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="Fix tabs", overridden=False, active=True)]
+    assert module.plan_renames(windows) == {1: "a"}
+
+
+def test_plan_renames_empty_overridden_title():
+    module = load_module()
+    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="")]) == {1: "a"}
+
+
+def test_plan_renames_plain_word_kept():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="work"), _w(2, 1, "/p/a", tab_title="work")]
+    assert module.plan_renames(windows) == {}
+
+
+def test_plan_renames_already_bare():
+    module = load_module()
+    assert module.plan_renames([_w(1, 1, "/p/a", tab_title="a")]) == {}
+
+
+def test_plan_renames_not_a_home():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="a"), _w(2, 2, "/p/a", overridden=False)]
+    assert module.plan_renames(windows) == {}
+
+
+def test_plan_renames_overlay_never_carries_it():
+    module = load_module()
+    windows = [
+        {**_w(1, 1, "/p/a", overridden=False), "is_overlay": True},
+        _w(2, 1, "/p/a", overridden=False),
+    ]
+    assert module.plan_renames(windows) == {2: "a"}
+
+
+def test_plan_renames_new_tab_not_renamed():
+    module = load_module()
+    windows = [
+        _w(1, 1, "/p/a", tab_title="a"), _w(2, 1, "/p/a", tab_title="a"),
+        _w(3, 1, "/p/foo", tab_title="a"),
+    ]
+    assert module._plan(windows)[0] == {3: "new:foo"}
+    assert module.plan_renames(windows) == {}
+
+
+def test_merge_renames_adds_a_rename_row():
+    module = load_module()
+    windows = [_w(1, 1, "/p/a", tab_title="x/a")]
+    rows = module.merge_renames([], windows, {1: "a"})
+    assert len(rows) == 1
+    r = rows[0]
+    assert (r["id"], r["action"], r["target_tab"], r["label"]) == (1, "rename", "a", "a tab")
+    assert r["is_overlay"] is False and r["running"] == [] and r["claude_state"] is None
+    assert r["planned_move"] is None and "a" in r["reason"]
+
+
+def test_to_fzf_tsv_rename_row_columns():
+    module = load_module()
+    rows = module.merge_renames([], [_w(7, 1, "/p/a", tab_title="x/a")], {7: "a"})
+    cols = module.to_fzf_tsv(rows).split("\t")
+    assert cols[:3] == ["7", "rename", "a"]
+    assert cols[3].startswith("[RENAME tab→a]")
+
+
+def test_protect_current_window_leaves_a_rename_row_alone():
+    module = load_module()
+    keep = {"id": 1, "action": "keep", "target_tab": None, "reason": "r", "label": "L",
+            "claude_state": None, "running": [], "is_overlay": False, "planned_move": None}
+    rename = module.merge_renames([], [_w(1, 1, "/p/a", tab_title="x/a")], {1: "a"})[0]
+    before = dict(rename)
+    module.protect_current_window([keep, rename], 1)
+    assert rename == before
+    assert keep["label"].endswith(module.CURRENT_WINDOW_MARKER)
