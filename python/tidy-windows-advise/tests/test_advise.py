@@ -6,7 +6,6 @@ import sys
 from importlib.machinery import SourceFileLoader
 import importlib.util
 from pathlib import Path
-from unittest.mock import MagicMock
 
 SCRIPT = Path(__file__).parent.parent / "advise"
 
@@ -26,17 +25,6 @@ def run_script(args: list[str], input: str = "") -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
     )
-
-
-def make_mock_client(result: dict) -> MagicMock:
-    block = MagicMock()
-    block.type = "text"
-    block.text = json.dumps(result)
-    response = MagicMock()
-    response.content = [block]
-    client = MagicMock()
-    client.messages.create.return_value = response
-    return client
 
 
 def make_kitty_ls(windows_by_tab: dict[int, list[dict]], tab_titles: dict[int, str] | None = None) -> list:
@@ -546,59 +534,111 @@ def test_plan_moves_non_git_stray_goes_to_a_tab_named_for_its_directory():
     assert module.plan_moves(windows) == {2: "new:misc"}
 
 
-# --- advise / OUTPUT_SCHEMA ---
+# --- recommend: close / keep by rule ---
+
+HOUR = 3600
 
 
-def make_windows_payload():
-    return [
-        {
-            "id": 1,
-            "cwd": "/p/a",
-            "cmdline": ["-zsh"],
-            "is_focused": False,
-            "idle_label": "3h idle",
-            "git": {"root": "/p/a", "branch": "main", "dirty": False, "ahead": 0, "behind": 0,
-                     "last_commit_relative": "3 days ago"},
-            "claude_session": "debugging-auth",
-        }
-    ]
+def _shell(id, cwd="/p/a", idle_s=2 * HOUR, git="clean", **extra):
+    git_info = {"clean": {"dirty": False, "ahead": 0}, "dirty": {"dirty": True, "ahead": 0},
+                "ahead": {"dirty": False, "ahead": 2}, None: None}[git]
+    return {"id": id, "cwd": cwd, "proc": "zsh", "running": [], "is_overlay": False, "git": git_info,
+            "idle_s": idle_s, "idle_label": f"{round(idle_s / HOUR)}h idle" if idle_s is not None else "idle",
+            **extra}
 
 
-def test_advise_calls_messages_create_once_with_model():
+def _rec(windows):
     module = load_module()
-    windows = make_windows_payload()
-    client = make_mock_client({"recommendations": [{"id": 1, "action": "close", "reason": "stale"}]})
-
-    result = module.advise(windows, "claude-haiku-4-5-20251001", client)
-
-    client.messages.create.assert_called_once()
-    assert client.messages.create.call_args.kwargs["model"] == "claude-haiku-4-5-20251001"
-    assert result == {"recommendations": [{"id": 1, "action": "close", "reason": "stale"}]}
+    return {r["id"]: r for r in module.recommend(windows)["recommendations"]}
 
 
-def test_advise_prompt_contains_window_data():
+def test_recommend_closes_an_idle_clean_shell():
+    r = _rec([_shell(1)])[1]
+    assert r["action"] == "close"
+    assert "2h idle" in r["reason"] and "clean tree" in r["reason"]
+
+
+def test_recommend_closes_an_idle_shell_outside_a_repo():
+    r = _rec([_shell(1, git=None)])[1]
+    assert r["action"] == "close"
+    assert "not a git repo" in r["reason"]
+
+
+def test_recommend_keeps_a_recently_used_shell():
+    assert _rec([_shell(1, idle_s=10 * 60)])[1]["action"] == "keep"
+
+
+def test_recommend_threshold_is_one_hour():
+    assert _rec([_shell(1, idle_s=HOUR - 1)])[1]["action"] == "keep"
+    assert _rec([_shell(1, idle_s=HOUR)])[1]["action"] == "close"
+
+
+def test_recommend_keeps_when_idle_time_is_unknown():
+    assert _rec([_shell(1, idle_s=None)])[1]["action"] == "keep"
+
+
+def test_recommend_keeps_a_dirty_tree():
+    r = _rec([_shell(1, git="dirty")])[1]
+    assert (r["action"], r["reason"]) == ("keep", "uncommitted changes")
+
+
+def test_recommend_keeps_unpushed_commits():
+    r = _rec([_shell(1, git="ahead")])[1]
+    assert r["action"] == "keep" and "not pushed" in r["reason"]
+
+
+def test_recommend_keeps_a_window_running_something():
+    r = _rec([_shell(1, running=["node"])])[1]
+    assert (r["action"], r["reason"]) == ("keep", "running node")
+
+
+def test_recommend_keeps_a_claude_window():
+    r = _rec([_shell(1, proc="claude")])[1]
+    assert (r["action"], r["reason"]) == ("keep", "running claude")
+
+
+def test_recommend_leaves_an_overlay_to_merge_actions():
+    assert _rec([_shell(1, is_overlay=True)])[1]["action"] == "keep"
+
+
+def test_recommend_closes_the_older_of_two_shells_in_one_directory_even_if_recent():
+    recs = _rec([_shell(1, idle_s=60), _shell(2, idle_s=300)])
+    assert recs[1]["action"] == "keep"
+    assert recs[2]["action"] == "close"
+    assert "duplicate" in recs[2]["reason"]
+
+
+def test_recommend_duplicate_tie_keeps_the_lowest_id():
+    recs = _rec([_shell(2, idle_s=60), _shell(1, idle_s=60)])
+    assert (recs[1]["action"], recs[2]["action"]) == ("keep", "close")
+
+
+def test_recommend_shells_in_different_directories_are_not_duplicates():
+    recs = _rec([_shell(1, cwd="/p/a", idle_s=60), _shell(2, cwd="/p/b", idle_s=60)])
+    assert recs[1]["action"] == recs[2]["action"] == "keep"
+
+
+def test_recommend_a_claude_window_does_not_make_a_shell_a_duplicate():
+    recs = _rec([_shell(1, idle_s=60, proc="claude"), _shell(2, idle_s=300)])
+    assert recs[2]["action"] == "keep"
+
+
+def test_recommend_a_dirty_duplicate_is_kept():
+    recs = _rec([_shell(1, idle_s=60, git="dirty"), _shell(2, idle_s=300, git="dirty")])
+    assert recs[2]["action"] == "keep"
+
+
+def test_recommend_gives_every_window_a_row():
     module = load_module()
-    windows = make_windows_payload()
-    client = make_mock_client({"recommendations": []})
-
-    module.advise(windows, "claude-haiku-4-5-20251001", client)
-
-    content = client.messages.create.call_args.kwargs["messages"][0]["content"]
-    assert "/p/a" in content
-    assert "3h idle" in content
-    assert "debugging-auth" in content
+    windows = [_shell(1), _shell(2, cwd="/p/b"), _shell(3, proc="claude")]
+    assert {r["id"] for r in module.recommend(windows)["recommendations"]} == {1, 2, 3}
 
 
-def test_advise_uses_json_schema_output_config():
+def test_build_windows_payload_carries_idle_seconds():
     module = load_module()
-    client = make_mock_client({"recommendations": []})
-    module.advise(make_windows_payload(), "claude-haiku-4-5-20251001", client)
-
-    output_config = client.messages.create.call_args.kwargs["output_config"]
-    assert output_config["format"]["type"] == "json_schema"
-    schema = output_config["format"]["schema"]
-    assert schema["properties"]["recommendations"]["items"]["properties"]["action"]["enum"] == ["close", "keep"]
-    assert schema["properties"]["recommendations"]["items"]["additionalProperties"] is False
+    row = {"id": 1, "cwd": "/p/a", "last_focused_at": 100.0, "is_focused": False, "proc": "zsh"}
+    (w,) = module.build_windows_payload([row], {}, 400.0, 0.0)
+    assert w["idle_s"] == 300.0
 
 
 # --- merge_actions ---
@@ -768,13 +808,6 @@ def test_protect_running_processes_leaves_shell_windows_and_moves_alone():
     assert [r["action"] for r in module.protect_running_processes(rows)] == ["close", "move"]
 
 
-def test_advise_prompt_lists_all_processes():
-    module = load_module()
-    window = {"id": 1, "cwd": "/p/a", "cmdline": ["esbuild"], "processes": ["esbuild --service", "node likec4 dev"],
-              "is_focused": False, "idle_label": "1h idle", "git": None}
-    assert "node likec4 dev" in module.build_prompt([window])
-
-
 # --- protect_current_window ---
 
 
@@ -892,17 +925,16 @@ def test_render_dry_run_contains_reason():
     assert "very stale" in module.render_dry_run(rows)
 
 
-# --- main() graceful degradation ---
+# --- main() ---
 
 
-def test_main_falls_back_to_keep_when_advise_raises_dry_run(tmp_path, monkeypatch, capsys):
+def test_main_dry_run_keeps_a_just_used_window(tmp_path, monkeypatch, capsys):
     module = load_module()
     repo = init_repo(tmp_path)
     ls = make_kitty_ls({1: [make_window(1, str(repo))]})
     ls_path = tmp_path / "ls.json"
     ls_path.write_text(json.dumps(ls))
 
-    monkeypatch.setattr(module.anthropic, "Anthropic", MagicMock(side_effect=RuntimeError("no key")))
     monkeypatch.setattr(sys, "argv", ["advise", "--kitty-ls", str(ls_path), "--dry-run"])
 
     module.main()
@@ -933,29 +965,12 @@ def test_main_prints_stderr_message_when_nothing_actionable(tmp_path, monkeypatc
     ls_path = tmp_path / "ls.json"
     ls_path.write_text(json.dumps(ls))
 
-    monkeypatch.setattr(module.anthropic, "Anthropic", MagicMock(side_effect=RuntimeError("no key")))
     monkeypatch.setattr(sys, "argv", ["advise", "--kitty-ls", str(ls_path)])
 
     module.main()
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "nothing to close, move or rename" in captured.err
-
-
-def test_cli_default_model_is_haiku():
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--kitty-ls")
-    parser.add_argument("--model", default="claude-haiku-4-5-20251001")
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args([])
-    assert args.model == "claude-haiku-4-5-20251001"
-
-
-def test_system_prompt_says_claude_windows_in_one_project_are_not_duplicates():
-    module = load_module()
-    assert "never duplicates" in module.SYSTEM_PROMPT
 
 
 # ── rename project home tabs ─────────────────────────────────────────────────

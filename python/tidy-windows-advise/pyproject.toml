@@ -3,7 +3,6 @@ name = "tidy-windows-advise"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-    "anthropic>=0.40",
     "pytest>=8.0",
 ]
 

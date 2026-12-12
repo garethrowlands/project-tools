@@ -1,17 +1,17 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["anthropic>=0.40"]
+# dependencies = []
 # ///
-"""Review open kitty windows and recommend close / move / keep.
+"""Review open kitty windows and recommend close / move / rename / keep.
 
 Reads `kitty @ ls` JSON (via --kitty-ls or stdin) and prints a TSV table
 (`id  action  target_tab  display`) for the caller (zsh/bin/tidy-windows) to feed
 into fzf and act on. --dry-run prints a human-readable table instead.
 
-Close-vs-keep is judged by the Claude API (idle time, git state). Move
-recommendations (consolidating a project's windows onto one tab) are computed
-deterministically in Python — no AI call needed for that part.
+Everything is decided by rules, with no network call: close-vs-keep from idle time and
+git state (`recommend`), moves (consolidating a project's windows onto one tab) and tab
+renames from the windows' projects.
 """
 
 import argparse
@@ -20,11 +20,11 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import anthropic
-
-DEFAULT_MODEL = "claude-haiku-4-5-20251001"
+# a shell window idle this long, with nothing to lose, is stale
+IDLE_CLOSE_SECONDS = 3600
 NO_RECOMMENDATION = "(no recommendation available)"
 
 # ── kitty ls parsing ─────────────────────────────────────────────────────────
@@ -248,13 +248,12 @@ def build_windows_payload(
     windows = []
     for row in rows:
         is_claude = row.get("proc") == "claude"
+        idle_s = idle_seconds(row["last_focused_at"], row.get("seen_at"), kitty_now_s, now_epoch_s)
         windows.append(
             {
                 **row,
-                "idle_label": idle_label(
-                    idle_seconds(row["last_focused_at"], row.get("seen_at"), kitty_now_s, now_epoch_s),
-                    row["is_focused"],
-                ),
+                "idle_s": idle_s,
+                "idle_label": idle_label(idle_s, row["is_focused"]),
                 "git": git_cache.get(row["cwd"]),
                 # the agent vars only count while the window is running claude: one left
                 # on a window that has since stopped running it is stale
@@ -389,96 +388,49 @@ def _plan(windows: list[dict]) -> tuple[dict[int, int | str], dict[str, int]]:
     return moves, homes
 
 
-# ── Claude call (close/keep only) ───────────────────────────────────────────
-
-OUTPUT_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["recommendations"],
-    "properties": {
-        "recommendations": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["id", "action", "reason"],
-                "properties": {
-                    "id": {"type": "integer", "description": "The window id from the input."},
-                    "action": {"type": "string", "enum": ["close", "keep"]},
-                    "reason": {"type": "string"},
-                },
-            },
-        }
-    },
-}
-
-SYSTEM_PROMPT = """
-You are an expert at tidying up a developer's terminal windows.
-You will be given a JSON array of open terminal windows, each tied to a project directory.
-For each window, decide whether it is safe to "close" (stale and safe to discard) or should be kept ("keep").
-Judge staleness from: idle time, whether the git working tree is dirty or clean, commits ahead/behind
-the upstream branch, how long ago the last commit was, and whether this window is a redundant duplicate
-of another window already open on the same project - which only ever applies to shell windows. Two windows
-running claude in the same directory, on the same branch, are two different conversations, never duplicates,
-whatever their git state; the same goes for any two windows running different commands. A window's claude_session field, if present, names
-the Claude Code session running there - a distinctive name (not a generic default) suggests active,
-purposeful work and is a reason to lean toward "keep". A window whose processes are just fzf under a
-shell script is a picker someone left open; once it has been idle a while it is safe to close. Its claude_state field says what that session
-is doing: "working" (mid-task), "blocked" (waiting on the user for a permission or an answer), "done"
-(finished, and the user has not looked at the result yet) or "idle" (finished, and the user has seen
-it). Never recommend "close" for a window running a Claude session, whatever its state.
-The is_focused field (reflected as "active in tab" in the idle field) means this window was the
-last-active window within its own tab - it does NOT mean the user is looking at it right now (kitty
-tracks that per tab, and several tabs can each show is_focused independently). Treat it as a weak
-signal only, not a strong reason to keep.
-The processes field lists the command line of every foreground process in the window. Never recommend
-"close" for a window where any of them suggests a long-running server, watcher, or daemon process (e.g.
-contains "serve", "watch", "--watch", "dev", "listen", "daemon", "tail -f", "mcp serve") - closing it
-would kill that process.
-Prefer "keep" when uncertain or when the window has a dirty git tree.
-Return only the structured JSON described by the schema — no commentary.
-""".strip()
-
-PROMPT_TEMPLATE = """
-Review the following open windows and recommend close or keep for each.
-<windows>
-{json}
-</windows>
-""".strip()
+# ── close / keep, by rule ───────────────────────────────────────────────────
 
 
-def _window_for_prompt(w: dict) -> dict:
-    git = w.get("git")
-    return {
-        "id": w["id"],
-        "project": project_label(w),
-        "cwd": w["cwd"],
-        "cmdline": w.get("cmdline"),
-        "processes": w.get("processes"),
-        "is_focused": w["is_focused"],
-        "idle": w["idle_label"],
-        "git": git,
-        "claude_session": w.get("claude_session"),
-        "claude_state": w.get("claude_state"),
-    }
+def _is_plain_shell(w: dict) -> bool:
+    """A window at a shell prompt (or showing a forgotten fzf picker): nothing running in it
+    that closing would kill, and not a Claude session, which is a conversation of its own."""
+    return not w.get("is_overlay") and w.get("proc") != "claude" and not w.get("running")
 
 
-def build_prompt(windows: list[dict]) -> str:
-    payload = [_window_for_prompt(w) for w in windows]
-    return PROMPT_TEMPLATE.format(json=json.dumps(payload, ensure_ascii=False))
+def recommend(windows: list[dict]) -> dict:
+    """{"recommendations": [{id, action, reason}]}: "close" only for a plain shell window
+    with nothing to lose (a clean tree with nothing unpushed, or no repo) that has been idle
+    for IDLE_CLOSE_SECONDS or is a duplicate of a more recently used shell in the same
+    directory. Everything else is "keep"."""
+    shells = [w for w in windows if _is_plain_shell(w)]
+    newest: dict[str, int] = {}
+    for cwd in {w["cwd"] for w in shells}:
+        same = [w for w in shells if w["cwd"] == cwd]
+        newest[cwd] = min(same, key=lambda w: (w.get("idle_s") is None, w.get("idle_s") or 0, w["id"]))["id"]
 
-
-def advise(windows: list[dict], model: str, client: "anthropic.Anthropic") -> dict:
-    prompt = build_prompt(windows)
-    response = client.messages.create(
-        system=SYSTEM_PROMPT,
-        model=model,
-        max_tokens=2048,
-        messages=[{"role": "user", "content": prompt}],
-        output_config={"format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
-    )
-    text = next(b.text for b in response.content if b.type == "text")
-    return json.loads(text)
+    recs = []
+    for w in windows:
+        action, reason = "keep", ""
+        if w.get("proc") == "claude":
+            reason = "running claude"
+        elif w.get("running"):
+            reason = f"running {', '.join(w['running'])}"
+        elif not w.get("is_overlay"):
+            git = w.get("git")
+            idle_s = w.get("idle_s")
+            if git and git.get("dirty"):
+                reason = "uncommitted changes"
+            elif git and git.get("ahead"):
+                reason = f"{git['ahead']} commit(s) not pushed"
+            elif newest[w["cwd"]] != w["id"]:
+                action, reason = "close", "duplicate shell: a more recently used one is open in this directory"
+            elif idle_s is not None and idle_s >= IDLE_CLOSE_SECONDS:
+                state = "clean tree, nothing unpushed" if git else "not a git repo"
+                action, reason = "close", f"{w['idle_label']}, {state}"
+            else:
+                reason = "used recently" if idle_s is not None else "idle time unknown"
+        recs.append({"id": w["id"], "action": action, "reason": reason})
+    return {"recommendations": recs}
 
 
 # ── combining ────────────────────────────────────────────────────────────────
@@ -486,7 +438,7 @@ def advise(windows: list[dict], model: str, client: "anthropic.Anthropic") -> di
 
 # An overlay other than the one tidy-windows itself runs in (is_self, never listed) is one
 # you walked away from - a picker, a pager - since you can only be in one place. Closing it
-# just reveals the window underneath, so it is always recommended, without asking the model.
+# just reveals the window underneath, so it is always recommended.
 # (An overlay running an active Claude agent is still kept: see protect_active_agents.)
 OVERLAY_REASON = "overlay left open — closing it reveals the window underneath"
 
@@ -667,7 +619,6 @@ def render_dry_run(final_rows: list[dict]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Recommend close/move/rename/keep for open kitty windows.")
     parser.add_argument("--kitty-ls", help="Path to `kitty @ ls` JSON (default: read stdin)")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="Anthropic model to use")
     parser.add_argument("--dry-run", action="store_true", help="Print a human-readable table instead of TSV")
     parser.add_argument(
         "--current-window-id", type=int, default=None,
@@ -684,21 +635,16 @@ def main() -> None:
         return
 
     print("tidy-windows: checking window/git state…", file=sys.stderr)
-    unique_cwds = {r["cwd"] for r in rows}
-    git_cache = {cwd: git_summary(cwd) for cwd in unique_cwds}
+    unique_cwds = sorted({r["cwd"] for r in rows})
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        git_cache = dict(zip(unique_cwds, pool.map(git_summary, unique_cwds)))
 
     kitty_now_s = kitty_now(kitty_ls_json)
     now_epoch_s = time.time()
     windows = build_windows_payload(rows, git_cache, kitty_now_s, now_epoch_s, args.current_window_id)
     moves = plan_moves(windows)
 
-    try:
-        client = anthropic.Anthropic()
-        print("tidy-windows: asking Claude for recommendations…", file=sys.stderr)
-        recommendations = advise(windows, args.model, client)
-    except Exception as exc:  # noqa: BLE001 - degrade gracefully, never crash the whole run
-        print(f"tidy-windows: advice unavailable ({exc}); falling back to keep-only", file=sys.stderr)
-        recommendations = {}
+    recommendations = recommend(windows)
 
     final_rows = merge_actions(windows, recommendations, moves)
     final_rows = protect_active_agents(final_rows)

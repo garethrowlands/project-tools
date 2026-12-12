@@ -28,7 +28,7 @@ ln -s $PWD/zsh/bin/web ~/.local/bin/web
 ln -s $PWD/zsh/bin/note ~/.local/bin/note
 ```
 
-`tidy-windows` shells out to `python/tidy-windows-advise/advise` (resolved relative to the repo, no separate symlink needed) which requires `uv` to be installed, and `ANTHROPIC_API_KEY` set in the environment for AI-judged close/keep recommendations (it still works without a key, falling back to move-only/keep-only recommendations).
+`tidy-windows` shells out to `python/tidy-windows-advise/advise` (resolved relative to the repo, no separate symlink needed) which requires `uv` to be installed. It makes no network call and needs no API key.
 
 `remote-claude` needs `demi` (or `$REMOTE_CLAUDE_HOST`) as an `~/.ssh/config` host reachable over Tailscale, with `claude` on its login `PATH`.
 

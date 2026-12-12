@@ -1,8 +1,8 @@
 #!/usr/bin/env zsh
 
 # Review open kitty windows and recommend close / move / rename / keep, via the Python
-# advisor at python/tidy-windows-advise/advise (Claude API for close/keep,
-# deterministic project-grouping for move). Nothing is applied until the user
+# advisor at python/tidy-windows-advise/advise (rules for close/keep, project-grouping
+# for move and rename; no network). Nothing is applied until the user
 # confirms in the fzf picker below.
 
 source "${0:A:h}/../functions/theme.zsh"
@@ -29,12 +29,12 @@ local kitty_ls_json
 kitty_ls_json=$(kitty @ ls 2>/dev/null) || { echo "tidy-windows: kitty @ ls failed" >&2; exit 1 }
 
 if [[ $dry_run -eq 1 ]]; then
-  printf '%s' "$kitty_ls_json" | "$advise_cmd" --model "${TIDY_WINDOWS_MODEL:-claude-haiku-4-5-20251001}" "${current_window_args[@]}" --dry-run
+  printf '%s' "$kitty_ls_json" | "$advise_cmd" "${current_window_args[@]}" --dry-run
   exit $?
 fi
 
 local rows
-rows=$(printf '%s' "$kitty_ls_json" | "$advise_cmd" --model "${TIDY_WINDOWS_MODEL:-claude-haiku-4-5-20251001}" "${current_window_args[@]}")
+rows=$(printf '%s' "$kitty_ls_json" | "$advise_cmd" "${current_window_args[@]}")
 
 if [[ -z "$rows" ]]; then
   # advise already explained why on stderr (no open windows, or nothing to close, move or rename) -
