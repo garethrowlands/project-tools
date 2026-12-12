@@ -86,6 +86,11 @@ fi
 
 link $ROOT/config/btop/themes/catppuccin_mocha.theme $CONFIG/btop/themes/catppuccin_mocha.theme
 link $ROOT/config/mdfried/config.toml $CONFIG/mdfried/config.toml
+# yazi: init.lua, yazi.toml, keymap.toml and package.toml (the plugin list;
+# `ya pkg install` fetches the plugins into ~/.config/yazi/plugins).
+for f in init.lua yazi.toml keymap.toml theme.toml package.toml; do
+  link $ROOT/config/yazi/$f $CONFIG/yazi/$f
+done
 # carapace (the zsh completer) reads specs from its own config dir: under
 # $XDG_CONFIG_HOME if set, else Go's user config dir (on macOS
 # ~/Library/Application Support). focus.yaml completes zsh/bin/focus.

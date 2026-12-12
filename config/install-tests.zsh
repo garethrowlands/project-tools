@@ -70,6 +70,9 @@ is 'a ~/.zshrc that sources zshrc-base.zsh keeps its own lines' "$(tail -1 $H2/.
 is 'btop theme is a link into the repo' "$(readlink $C/btop/themes/catppuccin_mocha.theme)" $ROOT/config/btop/themes/catppuccin_mocha.theme
 is 'mdfried config is a link into the repo' "$(readlink $C/mdfried/config.toml)" $ROOT/config/mdfried/config.toml
 is 'the old mdfried config is kept' "$(<$C/mdfried/config.toml.pre-symlink)" 'font_family = "mine"'
+for f in init.lua yazi.toml keymap.toml theme.toml package.toml; do
+  is "yazi $f is a link into the repo" "$(readlink $C/yazi/$f)" $ROOT/config/yazi/$f
+done
 # carapace reads specs from its config dir: $XDG_CONFIG_HOME/carapace if set,
 # else ~/Library/Application Support/carapace on macOS, ~/.config/carapace elsewhere
 [[ $OSTYPE == darwin* ]] && carapace_dir="$H/Library/Application Support/carapace" || carapace_dir=$C/carapace
