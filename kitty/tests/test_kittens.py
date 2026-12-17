@@ -806,6 +806,33 @@ t1.title = 'Claude Code'
 fw.poll(boss)
 check('title: no title yet is no agent_title', 'agent_title' not in t1.user_vars and t1.user_vars.get('agent_state') == 'working', t1.user_vars)
 
+# the process table is read once per window per poll, and a burst of title changes is one refresh
+reads = []
+real_procs = t1.child.foreground_processes
+
+
+class CountingChild:
+    @property
+    def foreground_processes(self):
+        reads.append(1)
+        return real_procs
+
+
+t1.child = CountingChild()
+fw.poll(boss)
+check('perf: a poll reads a window\'s foreground processes once', len(reads) == 1, len(reads))
+del reads[:]
+fw.refreshed_at.clear()
+t1.title = 'Burst one'
+fw.on_title_change(boss, t1, {'title': t1.title})
+first = len(reads)
+t1.title = 'Burst two'
+fw.on_title_change(boss, t1, {'title': t1.title})
+check('perf: a title change reads once, and one right after is left to the poll',
+      first == 1 and len(reads) == 1 and t1.user_vars.get('agent_title') == 'Burst one', (first, len(reads), t1.user_vars))
+fw.poll(boss)
+check('perf: the poll publishes the title the burst left', t1.user_vars.get('agent_title') == 'Burst two', t1.user_vars)
+
 # a title set from outside (a shell hook's `kitty @ set-window-title`) overrides
 # window.title, but not the one Claude Code sets, kitty's child_title
 t1.title = 'project-tools'
