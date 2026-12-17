@@ -1019,6 +1019,26 @@ check('activity: nothing when the symbol is off', '>' not in tab_activity(None, 
 tb.get_options = lambda: type('Opts', (), {'tab_bar_edge': _LEFT})()
 
 
+# tab_bar.py: a window's process name is read once a second, not on every draw
+shell_reads = []
+
+
+class CountedChild:
+    @property
+    def foreground_processes(self):
+        shell_reads.append(1)
+        return [{'cmdline': ['/bin/zsh']}]
+
+
+counted = type('W', (), {'id': 901, 'child': CountedChild()})()
+tb.shell_names.clear()
+names = [tb.shell_name(counted) for _ in range(3)]
+check('shell_name: repeated draws read the process table once', names == ['zsh'] * 3 and len(shell_reads) == 1, (names, len(shell_reads)))
+tb.shell_names[901] = (tb.shell_names[901][0] - tb.SHELL_NAME_TTL - 1, 'zsh')
+tb.shell_name(counted)
+check('shell_name: read again once the memo is old', len(shell_reads) == 2, len(shell_reads))
+
+
 # tab_bar.py: the second line of a vertical tab: the session title of the most pressing agent, else a running command
 class TW:
     def __init__(self, state='', title='', at='0', prompt=True, cmd='', hint='', proc=''):

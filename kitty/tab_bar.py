@@ -158,12 +158,30 @@ def cut(text: str, room: int) -> str:
     return text
 
 
+# window id -> (when read (monotonic), name): reading a window's foreground
+# processes scans the machine's process table, and every tab drawn asks for each
+# of its windows, so a name is kept for SHELL_NAME_TTL seconds
+shell_names: dict[int, tuple[float, str]] = {}
+SHELL_NAME_TTL = 1.0
+
+
 def shell_name(window: Any) -> str:
     # what the window's foreground process is called: the shell, for one at a prompt
+    import time
+    now = time.monotonic()
+    key = getattr(window, 'id', None)
+    cached = shell_names.get(key) if key is not None else None
+    if cached and now - cached[0] < SHELL_NAME_TTL:
+        return cached[1]
     try:
-        return str(window.child.foreground_processes[-1]['cmdline'][0]).rsplit('/', 1)[-1].lstrip('-')
+        name = str(window.child.foreground_processes[-1]['cmdline'][0]).rsplit('/', 1)[-1].lstrip('-')
     except Exception:
-        return ''
+        name = ''
+    if key is not None:
+        if len(shell_names) > 256:
+            shell_names.clear()
+        shell_names[key] = (now, name)
+    return name
 
 
 def entries(data: dict[str, Any], tab: Any) -> list[tuple[str, str, str, tuple, bool]]:
