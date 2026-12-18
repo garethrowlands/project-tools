@@ -73,6 +73,12 @@ published_title: dict[int, str] = {}
 # tab bar's program line when it changes
 program_seen: dict[int, tuple[bool, str]] = {}
 timer_started = False
+# window id -> when a title change last refreshed it (monotonic), so a burst of
+# them (Claude Code animates its title) doesn't re-read the process table for each
+refreshed_at: dict[int, float] = {}
+TITLE_REFRESH_GAP = 0.5
+# KITTY_WATCHER_PROFILE=1 logs how long each poll takes (see poll)
+PROFILE = bool(os.environ.get('KITTY_WATCHER_PROFILE'))
 # the session has changed since the last autosave was started
 save_dirty = False
 last_save_at = 0.0
@@ -243,23 +249,34 @@ def agent_state(status: str, since: float, seen_at: str, looked_at: bool) -> str
     return ''
 
 
-def claude_pid(window: Any) -> int:
+def foreground(window: Any) -> list[Any]:
+    """The window's foreground processes, [] if they can't be read. Each read
+    scans the machine's whole process table (and reads each process's command
+    line and cwd), on kitty's main thread, so it is read once per window per
+    refresh and passed on as `procs`."""
+    try:
+        return list(window.child.foreground_processes)
+    except Exception:
+        return []
+
+
+def claude_pid(window: Any, procs: list[Any] | None = None) -> int:
     """The pid of the window's frontmost foreground process if that is `claude`
     right now, else 0. Session files outlive their process and pids get
     reused, so a state is only ever read for a live claude."""
     try:
-        process = window.child.foreground_processes[-1]
+        process = (foreground(window) if procs is None else procs)[-1]
         name = os.path.basename((process['cmdline'] or [''])[0].lstrip('-'))
         return int(process['pid']) if name == 'claude' else 0
     except Exception:
         return 0
 
 
-def is_claude_window(window: Any) -> bool:
+def is_claude_window(window: Any, procs: list[Any] | None = None) -> bool:
     """Whether the window runs Claude Code: here (`claude_pid`), or on another
     machine through `kitten ssh` (`remote-claude attach` marks those with the
     remote_claude user var), where Claude's title still reaches child_title."""
-    return claude_pid(window) != 0 or bool(window.user_vars.get('remote_claude'))
+    return claude_pid(window, procs) != 0 or bool(window.user_vars.get('remote_claude'))
 
 
 def status_state(records: Any) -> str:
@@ -282,13 +299,13 @@ def status_records(window: Any) -> list[Any]:
         return []
 
 
-def session_status(window: Any) -> str:
+def session_status(window: Any, procs: list[Any] | None = None) -> str:
     """The status `claude agents --json` gives a `claude` anywhere among the
     window's foreground processes (not only the frontmost: a background job
     such as `glab` or a dev server can be listed after it), '' if it lists
     none of them."""
     try:
-        for process in window.child.foreground_processes:
+        for process in (foreground(window) if procs is None else procs):
             if os.path.basename((process['cmdline'] or [''])[0].lstrip('-')) != 'claude':
                 continue
             agent = agents.get(int(process['pid']))
@@ -299,29 +316,29 @@ def session_status(window: Any) -> str:
     return ''
 
 
-def needs_agents(window: Any) -> bool:
+def needs_agents(window: Any, procs: list[Any] | None = None) -> bool:
     """Whether the window's state needs `claude agents --json`: it runs `claude`,
     and its own records (OSC 7501) either say nothing or say working (which the
     listing may demote to background)."""
     try:
         if not any(os.path.basename((p['cmdline'] or [''])[0].lstrip('-')) == 'claude'
-                   for p in window.child.foreground_processes):
+                   for p in (foreground(window) if procs is None else procs)):
             return False
     except Exception:
         return False
     return status_state(status_records(window)) in ('', 'working')
 
 
-def window_state(window: Any, looked_at: bool) -> str:
+def window_state(window: Any, looked_at: bool, procs: list[Any] | None = None) -> str:
     state = status_state(status_records(window))
-    if state == 'working' and session_status(window) in ('idle', 'shell'):
+    if state == 'working' and session_status(window, procs) in ('idle', 'shell'):
         # the records are working, but the conversation's own turn is over: what
         # runs is background work (a dev server, a monitor, a task), which
         # doesn't need you and isn't the agent being busy
         return 'background'
     if state:
         return state
-    pid = claude_pid(window)
+    pid = claude_pid(window, procs)
     agent = agents.get(pid) if pid else None
     if not agent:
         return ''
@@ -373,10 +390,12 @@ def notify(boss: Any, window: Any, state: str) -> None:
     manager.notify_with_command(cmd, window_id)
 
 
-def refresh(boss: Any, window: Any, looked_at: bool) -> None:
+def refresh(boss: Any, window: Any, looked_at: bool, procs: list[Any] | None = None) -> None:
     """Publishes the window's agent state and its session's title if either has
     changed, and clears an `agent_hint` left by an older copy of this watcher."""
-    state = window_state(window, looked_at)
+    if procs is None:
+        procs = foreground(window)
+    state = window_state(window, looked_at, procs)
     # child_title is the title the program set; window.title puts a title set
     # from outside (`kitty @ set-window-title`, say from a shell hook) ahead of it
     raw = getattr(window, 'child_title', None)
@@ -387,7 +406,7 @@ def refresh(boss: Any, window: Any, looked_at: bool) -> None:
     # `claudek`), which claude may not replace: that is no session title
     if raw.strip() == str(getattr(window, 'last_cmd_cmdline', '') or '').strip():
         raw = ''
-    title = clean_title(raw) if is_claude_window(window) else ''
+    title = clean_title(raw) if is_claude_window(window, procs) else ''
     state_changed = state != published.get(window.id, '')
     # None for a window not seen before, so its title is checked even if it is '':
     # a var left by an older copy of this watcher may still be there
@@ -431,15 +450,33 @@ def refresh_program(boss: Any, window: Any) -> None:
         tab_manager.mark_tab_bar_dirty()
 
 
+def cached_processes() -> Any:
+    """Shares one scan of the process table between all the windows' reads
+    for the length of a poll (kitty only caches it while rendering)."""
+    try:
+        from kitty.child import cached_process_data
+        return cached_process_data()
+    except Exception:
+        import contextlib
+        return contextlib.nullcontext()
+
+
 def poll(boss: Any) -> None:
+    started = time.perf_counter()
     windows = list(boss.all_windows)
-    refresh_agents(wanted=any(needs_agents(window) for window in windows))
-    for window in windows:
-        try:
-            refresh(boss, window, is_looked_at(boss, window))
-            refresh_program(boss, window)
-        except Exception:
-            pass
+    with cached_processes():
+        procs = {window.id: foreground(window) for window in windows}
+        refresh_agents(wanted=any(needs_agents(window, procs[window.id]) for window in windows))
+        for window in windows:
+            try:
+                refresh(boss, window, is_looked_at(boss, window), procs[window.id])
+                refresh_program(boss, window)
+            except Exception:
+                pass
+    if PROFILE:
+        log_line(f'poll: {len(windows)} windows, {(time.perf_counter() - started) * 1000:.1f} ms')
+    for window_id in [i for i in refreshed_at if i not in {window.id for window in windows}]:
+        del refreshed_at[window_id]
     live = {window.id for window in windows}
     for window_id in [i for i in program_seen if i not in live]:
         del program_seen[window_id]
@@ -541,7 +578,12 @@ def on_load(*args: Any) -> None:
 
 
 def on_title_change(boss: Any, window: Any, data: dict[str, Any]) -> None:
-    # Claude Code retitles the window as the session gets a title or a new name
+    # Claude Code retitles the window as the session gets a title or a new name;
+    # a burst of them is left to the first, and the next poll
+    now = time.monotonic()
+    if now - refreshed_at.get(window.id, -TITLE_REFRESH_GAP) < TITLE_REFRESH_GAP:
+        return
+    refreshed_at[window.id] = now
     try:
         refresh(boss, window, is_looked_at(boss, window))
     except Exception:
@@ -559,6 +601,18 @@ def on_program_status_change(boss: Any, window: Any, data: dict[str, Any]) -> No
 
 FOCUS_LOG = os.path.expanduser('~/.cache/project-tools/kitty-focus.log')
 FOCUS_LOG_MAX = 200 * 1024
+
+
+def log_line(line: str) -> None:
+    """Append a timestamped line to FOCUS_LOG (kept to FOCUS_LOG_MAX)."""
+    try:
+        os.makedirs(os.path.dirname(FOCUS_LOG), exist_ok=True)
+        if os.path.exists(FOCUS_LOG) and os.path.getsize(FOCUS_LOG) > FOCUS_LOG_MAX:
+            os.replace(FOCUS_LOG, FOCUS_LOG + '.1')
+        with open(FOCUS_LOG, 'a') as f:
+            f.write(f"{time.strftime('%F %T')} {line}\n")
+    except Exception:
+        pass
 
 
 def log_focus(window: Any, focused: bool) -> None:

@@ -806,6 +806,33 @@ t1.title = 'Claude Code'
 fw.poll(boss)
 check('title: no title yet is no agent_title', 'agent_title' not in t1.user_vars and t1.user_vars.get('agent_state') == 'working', t1.user_vars)
 
+# the process table is read once per window per poll, and a burst of title changes is one refresh
+reads = []
+real_procs = t1.child.foreground_processes
+
+
+class CountingChild:
+    @property
+    def foreground_processes(self):
+        reads.append(1)
+        return real_procs
+
+
+t1.child = CountingChild()
+fw.poll(boss)
+check('perf: a poll reads a window\'s foreground processes once', len(reads) == 1, len(reads))
+del reads[:]
+fw.refreshed_at.clear()
+t1.title = 'Burst one'
+fw.on_title_change(boss, t1, {'title': t1.title})
+first = len(reads)
+t1.title = 'Burst two'
+fw.on_title_change(boss, t1, {'title': t1.title})
+check('perf: a title change reads once, and one right after is left to the poll',
+      first == 1 and len(reads) == 1 and t1.user_vars.get('agent_title') == 'Burst one', (first, len(reads), t1.user_vars))
+fw.poll(boss)
+check('perf: the poll publishes the title the burst left', t1.user_vars.get('agent_title') == 'Burst two', t1.user_vars)
+
 # a title set from outside (a shell hook's `kitty @ set-window-title`) overrides
 # window.title, but not the one Claude Code sets, kitty's child_title
 t1.title = 'project-tools'
@@ -990,6 +1017,26 @@ check('activity: not on the title line', tab_activity('>', ('', True)).split('\n
 check('activity: nothing without activity', tab_activity('>', ('', False)) == 't\n zsh')
 check('activity: nothing when the symbol is off', '>' not in tab_activity(None, ('', True)) and tab_activity('', ('', True)) == 't\n zsh')
 tb.get_options = lambda: type('Opts', (), {'tab_bar_edge': _LEFT})()
+
+
+# tab_bar.py: a window's process name is read once a second, not on every draw
+shell_reads = []
+
+
+class CountedChild:
+    @property
+    def foreground_processes(self):
+        shell_reads.append(1)
+        return [{'cmdline': ['/bin/zsh']}]
+
+
+counted = type('W', (), {'id': 901, 'child': CountedChild()})()
+tb.shell_names.clear()
+names = [tb.shell_name(counted) for _ in range(3)]
+check('shell_name: repeated draws read the process table once', names == ['zsh'] * 3 and len(shell_reads) == 1, (names, len(shell_reads)))
+tb.shell_names[901] = (tb.shell_names[901][0] - tb.SHELL_NAME_TTL - 1, 'zsh')
+tb.shell_name(counted)
+check('shell_name: read again once the memo is old', len(shell_reads) == 2, len(shell_reads))
 
 
 # tab_bar.py: the second line of a vertical tab: the session title of the most pressing agent, else a running command
