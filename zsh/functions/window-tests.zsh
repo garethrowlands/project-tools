@@ -391,6 +391,33 @@ is 'save-session: man is a pager'                 "$(pager 'man zsh')" "setopt a
 is 'save-session: a command piped to one is typed' "$(pager 'make deploy | less')" "print -z -- 'make deploy | less'"
 is 'save-session: lesspipe is not less'           "$(pager 'lessc site.less')" "print -z -- 'lessc site.less'"
 
+# `focus` restores a window's command through a file that removes itself, named
+# in the window's env; kitty saves that env, which would override the command
+# saved now with a file that is gone
+print -r -- "new_tab proj
+launch 'kitty-unserialize-data={\"id\": 2}' '--env=KITTY_SI_RUN_COMMAND_AT_STARTUP=. /h/.cache/project-tools/focus/run.aB1' --env=KEEP=1 --title=a
+launch 'kitty-unserialize-data={\"id\": 3}' '--env=KITTY_SI_RUN_COMMAND_AT_STARTUP=. /h/.cache/project-tools/focus/run.cD2'" >| $T/saved.session
+save_session $T/s/env.session 9 >/dev/null
+is 'save-session: no env of an earlier restore'   "$(grep -c KITTY_SI_RUN $T/s/env.session)" 0
+is 'save-session: other env and options are kept' "$(grep -c -- '--env=KEEP=1 --title=a' $T/s/env.session)" 1
+is 'save-session: the claude resumes without it'  "$(grep -c 'resume sid-102' $T/s/env.session)" 1
+print -r -- "$SAVED" >| $T/saved.session
+
+# a pager that was itself restored runs before the shell's first prompt, so no
+# command line is reported for it: it is taken from the running process
+# restored ARGV... — window 3 running those processes (each a JSON array)
+restored() {
+  jq --argjson argvs "[${(j:,:)@}]" '.[0].tabs[0].windows |= map(if .id == 3 then
+      .pid = 103 | .at_prompt = false | .last_reported_cmdline = "" |
+      .foreground_processes = [$argvs | to_entries[] | {pid: (200 + .key), cmdline: .value}]
+    else . end)' $T/ls.json >| $T/tmp.json && mv $T/tmp.json $T/ls.json
+  save_session $T/s/out.session 9 >/dev/null
+  startup 3
+}
+is 'save-session: a restored pager is kept'       "$(restored '["less","my file"]')" "setopt aliases; eval 'less '\''my file'\''' '<\$TTY >\$TTY 2>&1'"
+is 'save-session: a restored man, not its pager'  "$(restored '["less","-s"]' '["/usr/bin/man","zsh"]')" "setopt aliases; eval 'man zsh' '<\$TTY >\$TTY 2>&1'"
+is 'save-session: other unreported commands are left' "$(restored '["vim","x"]')" ""
+
 # save-session --only IDS: just those windows, each with its tab and its cd
 windows 2 2:claude:b: 3:zsh:c: 6:claude:f:
 SAVED2="$SAVED
