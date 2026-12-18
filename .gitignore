@@ -1,3 +1,6 @@
 .DS_Store
 .ralph-tui/
 hammerspoon/local.lua
+__pycache__/
+*.pyc
+.pytest_cache/
