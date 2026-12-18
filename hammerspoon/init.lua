@@ -153,7 +153,22 @@ end
 
 hs.hotkey.bind(moveModifiers, "return", maximizeWindow)
 
-local windows = hs.window.filter.defaultCurrentSpace
+-- Creating the filter scans every running app, and fails if one is quitting
+-- (e.g. just after login or an OS upgrade: "Unable to fetch NSRunningApplication
+-- for pid"). An uncaught error there aborted the rest of init.lua, leaving
+-- the hotkeys below unbound. So: pcall it, retry a few times, never let it
+-- stop the config loading. Only the focus debug log needs it.
+local function withWindowFilter(fn, attempt)
+    attempt = attempt or 1
+    local ok, filter = pcall(function() return hs.window.filter.defaultCurrentSpace end)
+    if ok and filter then
+        fn(filter)
+    elseif attempt < 5 then
+        hs.timer.doAfter(2, function() withWindowFilter(fn, attempt + 1) end)
+    else
+        print("window filter unavailable after " .. attempt .. " tries: " .. tostring(filter))
+    end
+end
 
 -- Candidates for the directional focus keys: the visible standard windows of
 -- the current space, front to back. Not hs.window.filter's list: that is a
@@ -190,11 +205,13 @@ local logOut, logT0 -- the log being built for the keypress in flight
 if focusDebug then
     -- One long-lived subscription; creating a filter inside the handler
     -- triggers a full window scan and stalls the focus change.
-    logSub = windows:subscribe(hs.window.filter.windowFocused, function(w)
-        if logOut then
-            logOut[#logOut + 1] = string.format("  focus event +%.3fs: %s id%s",
-                hs.timer.secondsSinceEpoch() - logT0, w:application():name(), tostring(w:id()))
-        end
+    withWindowFilter(function(windows)
+        logSub = windows:subscribe(hs.window.filter.windowFocused, function(w)
+            if logOut then
+                logOut[#logOut + 1] = string.format("  focus event +%.3fs: %s id%s",
+                    hs.timer.secondsSinceEpoch() - logT0, w:application():name(), tostring(w:id()))
+            end
+        end)
     end)
 end
 local logTimer -- keep a reference or the timer is garbage-collected
