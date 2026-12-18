@@ -32,6 +32,11 @@ MARKERS = {
     'working': '\033[33m…\033[0m',
     'done': '\033[1;32m✓\033[0m',
 }
+# kitty's activity symbol (tab_activity_symbol in kitty-base.conf), in red, in the
+# marker cell of a window that has had output since you last looked at it: as
+# kitty/tab_bar.py draws it, and only for a window without an agent state, since
+# Claude Code repaints when it loses focus, which kitty counts as activity
+ACTIVITY_MARK = '\033[31m>\033[0m'
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 
 
@@ -150,6 +155,8 @@ class Row:
         self.mark, self.name = name_and_marker(
             self.proc, str(first(user_vars.get('agent_state'))), str(first(user_vars.get('agent_title'))))
         self.bell = bool(window.get('needs_attention'))
+        if window.get('has_activity_since_last_focus') and not user_vars.get('agent_state'):
+            self.mark = ACTIVITY_MARK
 
 
 def live_rows(kitty_ls: list, skip_self: bool = True) -> list[Row]:

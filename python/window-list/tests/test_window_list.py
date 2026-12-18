@@ -179,3 +179,21 @@ def test_close_ignores_headers_and_does_not_record_twice(tmp_path, monkeypatch):
     wl.close(str(closed), '4')
     wl.close(str(closed), 'closed:4')
     assert closed.read_text().count('\n') == 1
+
+
+def test_activity_symbol_for_a_window_without_an_agent_state(tmp_path):
+    shell = window(1)
+    shell['has_activity_since_last_focus'] = True
+    quiet = window(2)
+    quiet['has_activity_since_last_focus'] = False
+    agent = window(3, 'claude', state='idle')
+    agent['has_activity_since_last_focus'] = True  # Claude repaints on blur: an agent's marker is its state's
+    working = window(4, 'claude', state='working', title='Fix tabs')
+    working['has_activity_since_last_focus'] = True
+    out = build(ls((1, 'proj', [shell, quiet, agent, working])), tmp_path)
+    rows = {line.split('\t')[0]: line.split('\t', 1)[1] for line in out if not line.startswith('tab:')}
+    assert wl.ACTIVITY_MARK in rows['1']
+    assert wl.ACTIVITY_MARK not in rows['2']
+    assert wl.ACTIVITY_MARK not in rows['3']
+    assert PLAIN.sub('', rows['1']).startswith('  > zsh')
+    assert PLAIN.sub('', rows['4']).startswith('  … Fix tabs')
