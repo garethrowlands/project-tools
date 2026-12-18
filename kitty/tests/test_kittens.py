@@ -518,6 +518,12 @@ boss = AgentBoss(a, b, c, d)
 boss.active_window = b
 fw.poll(boss)
 check('poll publishes each agent\'s state', (a.user_vars.get('agent_state'), b.user_vars.get('agent_state')) == ('working', 'blocked'), (a.user_vars, b.user_vars))
+lines = []
+fw.PROFILE, fw.log_line = True, lines.append
+fw.poll(boss)
+fw.PROFILE = False
+check('poll: the profile line splits the time by phase', len(lines) == 1 and re.fullmatch(
+    r'poll: 4 windows, [\d.]+ ms \(procs [\d.]+, agents [\d.]+, windows [\d.]+; agents (start|collect|-)\)', lines[0]), lines)
 check('poll: a listed pid that isn\'t claude now is ignored', 'agent_state' not in c.user_vars, c.user_vars)
 check('poll: claude that agents does not list has no state', 'agent_state' not in d.user_vars, d.user_vars)
 check('poll redraws the tab bar once per change', boss.dirty == 2, boss.dirty)

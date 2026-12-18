@@ -112,7 +112,7 @@ check('linux: no window frame', linux.hide_window_decorations == 1, repr(linux.h
 for label, opts in (('macos', mac), ('linux', linux)):
     check(f'{label}: shaders only on macOS', bool(opts.custom_shaders) == (label == 'macos'), repr(opts.custom_shaders))
     check(f'{label}: base settings apply', opts.tab_bar_edge == 1 and opts.scrollback_lines == 20000
-          and 'agent_watcher15.py' in opts.watcher)
+          and 'agent_watcher16.py' in opts.watcher)
 
 # config_dump is what config-diff compares: the same config dumps the same.
 os.environ['KITTY_CONFIG_DIRECTORY'] = d = stage('macos.conf')

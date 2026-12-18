@@ -462,19 +462,36 @@ def cached_processes() -> Any:
 
 
 def poll(boss: Any) -> None:
-    started = time.perf_counter()
+    started = t = time.perf_counter()
+    marks: dict[str, float] = {}
+
+    def lap(name: str) -> None:
+        nonlocal t
+        now = time.perf_counter()
+        marks[name] = (now - t) * 1000
+        t = now
+
     windows = list(boss.all_windows)
     with cached_processes():
         procs = {window.id: foreground(window) for window in windows}
-        refresh_agents(wanted=any(needs_agents(window, procs[window.id]) for window in windows))
+        lap('procs')
+        wanted = any(needs_agents(window, procs[window.id]) for window in windows)
+        batch_before = bool(agents_batch)
+        refresh_agents(wanted=wanted)
+        lap('agents')
         for window in windows:
             try:
                 refresh(boss, window, is_looked_at(boss, window), procs[window.id])
                 refresh_program(boss, window)
             except Exception:
                 pass
+        lap('windows')
     if PROFILE:
-        log_line(f'poll: {len(windows)} windows, {(time.perf_counter() - started) * 1000:.1f} ms')
+        # what refresh_agents did: started a run (Popen per config dir), took a
+        # finished one's listings, or nothing — the phases that can be slow
+        did = 'start' if agents_batch and not batch_before else 'collect' if batch_before and not agents_batch else '-'
+        log_line(f'poll: {len(windows)} windows, {(time.perf_counter() - started) * 1000:.1f} ms'
+                 f' (' + ', '.join(f'{k} {v:.1f}' for k, v in marks.items()) + f'; agents {did})')
     for window_id in [i for i in refreshed_at if i not in {window.id for window in windows}]:
         del refreshed_at[window_id]
     live = {window.id for window in windows}
