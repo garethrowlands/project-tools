@@ -412,4 +412,47 @@ old"
 is 'save-session --only: with --auto, quiet'           "$(HOME=$T/home PATH=$T/bin:$PATH zsh -f $ROOT/zsh/bin/save-session --auto --only 7 $T/s/only7.session; grep -c '"id": 7' $T/s/only7.session)" 1
 print -r -- "$SAVED" >| $T/saved.session
 
+# --- bin/window: against a fake fzf (picks the row FZF_PICK, keeps what it was
+# given) and a fake kitten, under the overlay the fake kitty says it covers (7) ---
+print -r -- '#!/bin/zsh
+print -r -- "$*" >> '$T'/kitten.calls
+return 0' >| $T/bin/kitten
+cat >| $T/bin/fzf <<FZF
+#!/bin/zsh
+print -r -- "\$*" >| $T/fzf.args
+cat >| $T/fzf.in
+while IFS= read -r line; do
+  [[ \${line%%\$'\t'*} == \$FZF_PICK ]] && { print -r -- "\$line"; break }
+done < $T/fzf.in
+FZF
+chmod +x $T/bin/kitten $T/bin/fzf
+
+# window PICK — runs bin/window, picking that row
+window() {
+  : >| $T/kitty.calls; : >| $T/kitten.calls
+  HOME=$T/home PATH=$T/bin:$PATH KITTY_WINDOW_ID=99 FZF_PICK=$1 zsh -f $ROOT/zsh/bin/window 2>&1
+}
+
+: >| $T/closed
+windows 7 $ALL
+window 3 >/dev/null
+is 'window: enter on a window focuses it'               "$(grep -c '^@ focus-window --match id:3$' $T/kitty.calls)" 1
+is 'window: the overlay takes the title of its parent'  "$(grep -c '^@ set-window-title --match id:99 t$' $T/kitty.calls)" 1
+is 'window: goes to the stack layout, and back'         "$(grep -c '^@ goto-layout stack$' $T/kitten.calls) $(grep -c '^@ last-used-layout$' $T/kitten.calls)" '1 1'
+is 'window: starts on the window it came from'          "$(grep -c 'load:pos(8)' $T/fzf.args)" 1
+is 'window: the list is what window-list prints'        "$(cut -f1 $T/fzf.in | tr '\n' ' ')" 'tab:1 1 2 3 4 5 6 7 8 9 10 '
+window tab:1 >/dev/null
+is 'window: enter on a tab header goes to the tab'      "$(grep -c '^@ focus-tab --match id:1$' $T/kitty.calls)" 1
+is 'window: nothing picked, nothing focused'            "$(window none >/dev/null; grep -c 'focus-' $T/kitty.calls)" 0
+
+# kitty not answering: it says so, and leaves the layout alone
+mkdir -p $T/down
+print -r -- '#!/bin/zsh
+return 1' >| $T/down/kitty
+chmod +x $T/down/kitty
+: >| $T/kitten.calls
+out=$(HOME=$T/home PATH=$T/down:$T/bin:$PATH KITTY_WINDOW_ID=99 FZF_PICK=1 zsh -f $ROOT/zsh/bin/window 2>&1); code=$?
+is 'window: kitty not answering is an error'            "$code $out" '1 kitty not available'
+is 'window: and the layout is left alone'               "$(grep -c goto-layout $T/kitten.calls)" 0
+
 exit $fail

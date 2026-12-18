@@ -2,30 +2,38 @@
 
 source "${0:A:h}/../functions/project.zsh"
 
+local window_list_cmd closed_entries order_file list_out
+window_list_cmd="${0:h}/window-list"
+closed_entries=$(mktemp)
+order_file=$(mktemp)
+list_out=$(mktemp)
+trap "rm -f $closed_entries $order_file $list_out" EXIT
+
+# The list takes longest to build and needs nothing from the calls below, so it
+# is started first and they run while it builds: each kitty call costs a process
+# start, about 15ms, that would otherwise add up one after another.
+zsh "$window_list_cmd" "$closed_entries" "$order_file" >| $list_out &
+
 # Find the window this overlay covers (if launched via --type=overlay).
 # This also serves as the kitty availability check.
 local overlay_parent_ls prev_id prev_title
 overlay_parent_ls=$(kitty @ ls --match 'state:overlay_parent' 2>/dev/null) || { echo "kitty not available" >&2; exit 1 }
-prev_id=$(printf '%s' "$overlay_parent_ls" | jq -r '.[].tabs[].windows[].id' | head -1)
+IFS=$'\t' read -r prev_id prev_title < <(printf '%s' "$overlay_parent_ls" | jq -r '[.[].tabs[].windows[]][0] // empty | "\(.id)\t\(.title)"')
 if [[ -n "$prev_id" ]]; then
-  prev_title=$(printf '%s' "$overlay_parent_ls" | jq -r '.[].tabs[].windows[].title' | head -1)
-  kitty @ set-window-title --match "id:$KITTY_WINDOW_ID" "$prev_title" 2>/dev/null || true
+  kitty @ set-window-title --match "id:$KITTY_WINDOW_ID" "$prev_title" 2>/dev/null &
 fi
 
-kitten @ goto-layout stack 2>/dev/null || true
-
-local window_list_cmd closed_entries order_file
-window_list_cmd="${0:h}/window-list"
-closed_entries=$(mktemp)
-order_file=$(mktemp)
-trap "rm -f $closed_entries $order_file" EXIT
+# only now, once this is known to be an overlay: not before, or running this
+# anywhere else would leave the layout changed
+kitten @ goto-layout stack 2>/dev/null &
 
 # window-list never marks the window you came from as "done" (you are looking
 # at it); exported so fzf's reload of window-list sees it too
 export WINDOW_CURRENT_ID=$prev_id
 
+wait
 local window_list
-window_list=$(zsh "$window_list_cmd" "$closed_entries" "$order_file")
+window_list=$(<$list_out)
 
 # Save the initial window order for position-stable reloads
 printf '%s\n' "$window_list" | awk -F'\t' '{id=$1; sub(/^closed:/, "", id); print id}' > "$order_file"
